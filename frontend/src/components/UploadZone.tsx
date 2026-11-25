@@ -160,7 +160,7 @@ export function UploadZone() {
         } ${uploading ? 'cursor-wait opacity-70' : ''}`}
       >
         <p className="text-sm text-slate-200">
-          {uploading ? 'Uploading…' : 'Drag & drop videos, images, or PDFs, or click to browse'}
+          {uploading ? 'Uploading…' : 'Drag & drop videos or images, or click to browse'}
         </p>
         <p className="mt-1 text-xs text-slate-500">
           Auto-detects Post Type &amp; validates against {selectedPlacements.length || 'all'} selected placement(s)
@@ -168,7 +168,7 @@ export function UploadZone() {
         <input
           ref={inputRef}
           type="file"
-          accept="image/*,video/*,application/pdf,.pdf"
+          accept="video/*,image/*"
           multiple
           className="hidden"
           onChange={(e) => void handleFiles(e.target.files)}

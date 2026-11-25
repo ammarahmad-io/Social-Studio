@@ -1,4 +1,4 @@
-export type PostType = 'long_video' | 'short_video' | 'image_carousel' | 'pdf_doc';
+export type PostType = 'long_video' | 'short_video' | 'image_carousel';
 
 export interface MediaConstraint {
   allowed_mime_types: string[];

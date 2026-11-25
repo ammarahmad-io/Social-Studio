@@ -134,14 +134,14 @@
 - Monorepo setup, `registry.py`, Neon-safe `session.py`, 5 ORM models (`models.py`), Fernet-encrypted R2 + Local Host storage with 2-layer fallback (`storage.py`, `api/storage.py`, `api/uploads.py`), dual-source `ffprobe`/`Pillow`/PDF preflight + auto-JPEG (`preflight.py`), and React `StorageSettingsDrawer` + `UploadZone` + Smart `PostType` selector.
 - **Exit Gate:** Verify Neon tables exist, upload 1 PNG + 1 MP4 via browser, confirm preflight badges & storage fallback work.
 
-### Stage 2 — LangGraph Media Ingestion Subgraphs *(Next)*
-- Build `graphs/state.py` (`ContentBrief`, `UnifiedPostState`).
-- Build `services/asr_router.py` (FFmpeg 16 kHz mono WAV strip + `Shruti` / `Parakeet TDT + VAD` / `Moonshine` / `Whisper`).
-- Build 4 child subgraphs (`long_video.py`, `short_video.py`, `image_carousel.py`, `pdf_doc.py`) with the LLM Quality Gate conditional edge.
-- Expose a test endpoint (`POST /api/posts/{post_id}/ingest`) that populates `Post.content_brief` in Neon.
-- **Exit Gate:** One image, one English video, and one Hinglish video each produce an accurate `ContentBrief` saved to Neon.
+### Stage 2 — LangGraph Media Ingestion Subgraphs ✅ *(100% Complete — Video + Image/Carousel)*
+- Built `graphs/state.py` (`ContentBrief`, `VideoIngestionState`, `ImageIngestionState`).
+- Built `services/llm.py` (3-layer rate-limited Agnes AI `agnes-3.0-flash` + Groq `llama-3.3-70b-versatile` / `qwen/qwen3.8-27b` failover), `services/transcriber.py` (FFmpeg 16 kHz mono MP3 + Groq Whisper), and `services/vision_prep.py` (1280px Pillow JPEG base64 prep).
+- Built `graphs/ingestion/video.py` (Workflow 2B: FFmpeg → Whisper → LLM Quality Gate with non-repeating accurate retry & 0-token `no_speech` guard) and `graphs/ingestion/image_carousel.py` (Workflow 2A: direct 1-call for 1–3 images; 3-slide batched Vision + text synthesis for 4+ slides).
+- Exposed `POST /api/ingest/video` and `POST /api/ingest/images` saving `Post.content_brief` in Neon, with `VideoIngestPanel` & `ImageIngestPanel` evaluation UIs and 12 mocked/CI-safe pytest tests.
+- *v1 Scope Note:* LinkedIn is **Image / Multi-Image Carousel only (up to 20 images)** for v1; **PDF Document** ingestion (`pdf_doc`) is deferred to **v1.1**.
 
-### Stage 3 — Competitor Research, SEO Strategist & Critic Loop
+### Stage 3 — Competitor Research, SEO Strategist & Critic Loop *(Next)*
 - Add `competitor_cache` and `swipe_files` tables.
 - Build YouTube Data API v3 outlier calculator + Swipe File/web fallback research subgraph.
 - Define platform-specific Pydantic output schemas (`specs/outputs.py`).

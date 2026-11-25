@@ -1,7 +1,7 @@
 from typing import Dict, List, Literal, Optional
 from pydantic import BaseModel
 
-PostType = Literal["long_video", "short_video", "image_carousel", "pdf_doc"]
+PostType = Literal["long_video", "short_video", "image_carousel"]
 
 
 class MediaConstraint(BaseModel):
@@ -168,37 +168,20 @@ PLATFORM_SPECS_REGISTRY: Dict[str, PlatformPlacementSpec] = {
     "linkedin_post": PlatformPlacementSpec(
         platform="linkedin",
         placement="feed",
-        label="LinkedIn Post / PDF Carousel",
-        supported_post_types=["image_carousel", "pdf_doc", "short_video", "long_video"],
+        label="LinkedIn Post",
+        supported_post_types=["image_carousel"],
         max_caption_length=3000,
         max_hashtags=20,
-        max_media_items=9,
+        max_media_items=20,
         supports_carousel=True,
         image=MediaConstraint(
             allowed_mime_types=["image/jpeg", "image/png"],
-            max_file_size_mb=10,
+            max_file_size_mb=5,
             min_width=400,
             min_height=400,
             max_width=4320,
             max_height=4320,
             recommended_aspect_ratios=["1.91:1", "1:1", "4:5"],
-        ),
-        video=MediaConstraint(
-            allowed_mime_types=["video/mp4"],
-            max_file_size_mb=200,
-            min_width=360,
-            min_height=360,
-            max_width=1920,
-            max_height=1920,
-            recommended_aspect_ratios=["16:9", "1:1", "9:16"],
-            min_duration_sec=3.0,
-            max_duration_sec=600.0,
-            max_fps=60.0,
-        ),
-        document=DocumentConstraint(
-            allowed_mime_types=["application/pdf"],
-            max_file_size_mb=100,
-            max_pages=300,
         ),
     ),
     "facebook_post": PlatformPlacementSpec(

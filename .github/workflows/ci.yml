@@ -46,7 +46,7 @@ jobs:
           from app.db import models
           from app.specs.registry import get_all_platform_specs
           from app.services import storage as st
-          from app.services.preflight import run_preflight, inspect_document
+          from app.services.preflight import PreflightError, run_preflight
 
           # 1. Verify SQLAlchemy mappers & 5 tables
           configure_mappers()
@@ -74,12 +74,13 @@ jobs:
           p.unlink(missing_ok=True)
           st.get_local_path(rep['converted']['object_key']).unlink(missing_ok=True)
 
-          pdf_path = pathlib.Path(tempfile.gettempdir()) / 'ci-slide.pdf'
-          pdf_path.write_bytes(b'%PDF-1.4\n1 0 obj << /Type /Page >> endobj\n2 0 obj << /Type /Page >> endobj')
-          pdf_meta = inspect_document(str(pdf_path), pdf_path.stat().st_size, 'application/pdf')
-          assert pdf_meta['inferred_post_type'] == 'pdf_doc' and pdf_meta['page_count'] == 2
-          pdf_path.unlink(missing_ok=True)
-          print('Verified image & PDF preflight checks.')
+          # Verify PDF rejection in v1
+          try:
+              run_preflight('dummy.pdf', 'application/pdf', 100, ['linkedin_post'])
+              raise AssertionError('Expected PreflightError for application/pdf')
+          except PreflightError:
+              pass
+          print('Verified image preflight & v1 PDF rejection.')
 
           # 5. If Neon DATABASE_URL secret is configured, verify live Neon schema sync
           if os.environ.get('SECRET_DATABASE_URL'):

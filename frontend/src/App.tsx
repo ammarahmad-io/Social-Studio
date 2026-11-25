@@ -14,9 +14,8 @@ const LANGUAGE_OPTIONS: { value: ContentLanguage; label: string; hint: string }[
 
 const POST_TYPE_OPTIONS: { value: PostType; label: string; subtitle: string }[] = [
   { value: 'short_video', label: 'Short / Reel', subtitle: 'Vertical 9:16 ≤ 3m' },
-  { value: 'long_video', label: 'Long Video', subtitle: 'YouTube / LI / FB / TT' },
-  { value: 'image_carousel', label: 'Image / Carousel', subtitle: '1–10 photos' },
-  { value: 'pdf_doc', label: 'PDF Document', subtitle: 'LinkedIn slide deck' },
+  { value: 'long_video', label: 'Long Video', subtitle: 'YouTube / FB / TT' },
+  { value: 'image_carousel', label: 'Image / Carousel', subtitle: '1–20 photos' },
 ];
 
 function formatDurationBadge(seconds?: number | null): string | null {
@@ -160,7 +159,7 @@ export function App() {
                   Subgraph: {postType}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 {POST_TYPE_OPTIONS.map((item) => {
                   const active = postType === item.value;
                   return (

@@ -350,7 +350,7 @@ def run_preflight(
     elif mime_type.startswith("image/"):
         inspector = inspect_image
     elif mime_type == "application/pdf":
-        inspector = inspect_document
+        raise PreflightError("PDF uploads are not supported in v1 (deferred to v1.1). Upload an image or video.")
     else:
         raise PreflightError(f"Unsupported media type: {mime_type}")
 

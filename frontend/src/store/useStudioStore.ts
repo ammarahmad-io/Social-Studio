@@ -17,7 +17,7 @@ export interface PlatformDraft {
   hashtags: string;
 }
 
-const VALID_POST_TYPES: PostType[] = ['long_video', 'short_video', 'image_carousel', 'pdf_doc'];
+const VALID_POST_TYPES: PostType[] = ['long_video', 'short_video', 'image_carousel'];
 
 interface StudioState {
   // Platform specs / composer

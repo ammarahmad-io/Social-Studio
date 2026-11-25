@@ -21,6 +21,9 @@ function ProviderBadge({ provider }: { provider: MediaAssetItem['storage_provide
 function AssetCard({ asset }: { asset: MediaAssetItem }) {
   const report = asset.preflight_report;
   const placements = Object.entries(report?.placements ?? {});
+  const pageCount =
+    typeof report?.metadata?.page_count === 'number' ? report.metadata.page_count : null;
+
   return (
     <li className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/60 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -41,6 +44,7 @@ function AssetCard({ asset }: { asset: MediaAssetItem }) {
         {asset.width && asset.height ? ` · ${asset.width}×${asset.height}` : ''}
         {asset.duration_sec ? ` · ${asset.duration_sec}s` : ''}
         {asset.fps ? ` · ${asset.fps}fps` : ''}
+        {pageCount ? ` · ${pageCount} page(s)` : ''}
       </p>
       {report?.converted && (
         <p className="text-xs text-indigo-300">
@@ -127,15 +131,15 @@ export function UploadZone() {
         } ${uploading ? 'cursor-wait opacity-70' : ''}`}
       >
         <p className="text-sm text-slate-200">
-          {uploading ? 'Uploading…' : 'Drag & drop images or videos, or click to browse'}
+          {uploading ? 'Uploading…' : 'Drag & drop videos, images, or PDFs, or click to browse'}
         </p>
         <p className="mt-1 text-xs text-slate-500">
-          Validated against {selectedPlacements.length || 'all'} selected placement(s)
+          Auto-detects Post Type &amp; validates against {selectedPlacements.length || 'all'} selected placement(s)
         </p>
         <input
           ref={inputRef}
           type="file"
-          accept="image/*,video/*"
+          accept="image/*,video/*,application/pdf,.pdf"
           multiple
           className="hidden"
           onChange={(e) => void handleFiles(e.target.files)}

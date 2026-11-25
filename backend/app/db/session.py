@@ -39,7 +39,15 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def init_db() -> None:
-    """Create all tables (idempotent). Use Alembic migrations for production schema changes."""
+    """Create all tables (idempotent) and ensure new Stage 1 columns exist."""
+    from sqlalchemy import text
     from app.db import models  # noqa: F401  (registers models on Base.metadata)
 
     Base.metadata.create_all(bind=engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "ALTER TABLE posts ADD COLUMN IF NOT EXISTS "
+                "post_type VARCHAR(32) NOT NULL DEFAULT 'short_video'"
+            )
+        )

@@ -58,7 +58,12 @@ def _media_type(content_type: str) -> str:
         return "video"
     if content_type.startswith("image/"):
         return "image"
-    raise HTTPException(status_code=415, detail=f"Unsupported content type '{content_type}'. Upload an image or video.")
+    if content_type == "application/pdf":
+        return "document"
+    raise HTTPException(
+        status_code=415,
+        detail=f"Unsupported content type '{content_type}'. Upload an image, video, or PDF document.",
+    )
 
 
 def _validate_against_specs(payload: PresignRequest) -> None:
@@ -72,6 +77,17 @@ def _validate_against_specs(payload: PresignRequest) -> None:
     issues: Dict[str, str] = {}
     for key in payload.spec_keys:
         spec = PLATFORM_SPECS_REGISTRY[key]
+        if media_type == "document":
+            doc_constraint = spec.document
+            if doc_constraint is None:
+                issues[key] = f"{spec.label} does not accept PDF documents."
+                continue
+            if payload.file_size_bytes > doc_constraint.max_file_size_mb * MB:
+                issues[key] = f"{spec.label} max PDF size is {doc_constraint.max_file_size_mb}MB."
+            else:
+                return
+            continue
+
         constraint = spec.video if media_type == "video" else spec.image
         if constraint is None:
             issues[key] = f"{spec.label} does not accept {media_type} uploads."

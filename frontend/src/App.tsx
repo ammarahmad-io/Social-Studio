@@ -2,12 +2,19 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { StorageSettingsDrawer } from './components/StorageSettingsDrawer';
 import { UploadZone } from './components/UploadZone';
 import { useStudioStore, type ContentLanguage } from './store/useStudioStore';
-import type { PlatformPlacementSpec } from './types/specs';
+import type { PlatformPlacementSpec, PostType } from './types/specs';
 
 const LANGUAGE_OPTIONS: { value: ContentLanguage; label: string; hint: string }[] = [
   { value: 'auto', label: 'Auto-Detect', hint: 'Detect from audio/notes' },
   { value: 'english', label: 'English', hint: 'English transcription & SEO' },
   { value: 'hinglish', label: 'Hinglish', hint: 'Hindi + English creator mix' },
+];
+
+const POST_TYPE_OPTIONS: { value: PostType; label: string; subtitle: string }[] = [
+  { value: 'short_video', label: 'Short / Reel', subtitle: 'Vertical 9:16 ≤ 3m' },
+  { value: 'long_video', label: 'Long Video', subtitle: 'YouTube / LI / FB / TT' },
+  { value: 'image_carousel', label: 'Image / Carousel', subtitle: '1–10 photos' },
+  { value: 'pdf_doc', label: 'PDF Document', subtitle: 'LinkedIn slide deck' },
 ];
 
 function formatDurationBadge(seconds?: number | null): string | null {
@@ -19,9 +26,11 @@ function formatDurationBadge(seconds?: number | null): string | null {
 
 function summarizeSpecRules(spec: PlatformPlacementSpec): string {
   const parts: string[] = [];
-  if (spec.image && spec.video) parts.push('Image/Video');
+  if (spec.image && spec.video && spec.document) parts.push('Image/Video/PDF');
+  else if (spec.image && spec.video) parts.push('Image/Video');
   else if (spec.video) parts.push('Video');
   else if (spec.image) parts.push('Image');
+  else if (spec.document) parts.push('PDF');
 
   const ratios = spec.video?.recommended_aspect_ratios ?? spec.image?.recommended_aspect_ratios;
   if (ratios?.length) parts.push(ratios.slice(0, 2).join(', '));
@@ -37,6 +46,7 @@ function summarizeSpecRules(spec: PlatformPlacementSpec): string {
 export function App() {
   const {
     specs,
+    postType,
     selectedPlacements,
     activePlacementTab,
     caption,
@@ -47,6 +57,7 @@ export function App() {
     error,
     storageSettings,
     storageNotice,
+    setPostType,
     setCaption,
     setLanguage,
     addCompetitorRef,
@@ -134,6 +145,41 @@ export function App() {
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <div className="space-y-6 lg:col-span-2">
+            {/* 0. Smart Post Type Selector (LangGraph Stage 2 Ingestion Router) */}
+            <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">Post Format (Ingestion Subgraph)</h2>
+                  <p className="text-xs text-slate-400">
+                    Auto-detected when you drop a file, or switch manually to filter compatible placements.
+                  </p>
+                </div>
+                <span className="rounded-full bg-indigo-500/10 px-2.5 py-0.5 text-[11px] font-medium text-indigo-300">
+                  Subgraph: {postType}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                {POST_TYPE_OPTIONS.map((item) => {
+                  const active = postType === item.value;
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      onClick={() => setPostType(item.value)}
+                      className={`rounded-lg border p-2.5 text-left transition ${
+                        active
+                          ? 'border-indigo-500 bg-indigo-500/15 text-white'
+                          : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold">{item.label}</div>
+                      <div className="mt-0.5 text-[11px] text-slate-400">{item.subtitle}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
             {/* 1. Media Upload & Preflight */}
             <UploadZone />
 
@@ -348,7 +394,7 @@ export function App() {
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-xs">
                           <label className="font-medium text-slate-300">
-                            {currentTabKey === 'youtube_video'
+                            {currentTabKey === 'youtube_long'
                               ? 'YouTube Description'
                               : `${currentSpec.label} Caption`}
                           </label>
@@ -408,7 +454,8 @@ export function App() {
               </span>
             </div>
             <p className="text-xs text-slate-400">
-              Choose where this post will be published. Media preflight and AI SEO rules adapt to your selection.
+              Choose where this post will be published. Placements supporting{' '}
+              <span className="font-medium text-indigo-300">{postType}</span> are highlighted.
             </p>
 
             {loadingSpecs ? (
@@ -423,6 +470,7 @@ export function App() {
                   const active = selectedPlacements.includes(key);
                   const draftLen = platformDrafts[key]?.caption.length ?? 0;
                   const overLimit = draftLen > spec.max_caption_length;
+                  const supportsPostType = spec.supported_post_types?.includes(postType) ?? true;
                   return (
                     <button
                       key={key}
@@ -430,11 +478,15 @@ export function App() {
                       onClick={() => togglePlacement(key)}
                       className={`w-full rounded-lg border p-3 text-left transition ${
                         active
-                          ? 'border-indigo-500 bg-indigo-500/10'
-                          : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                          ? supportsPostType
+                            ? 'border-indigo-500 bg-indigo-500/10'
+                            : 'border-amber-500/60 bg-amber-500/10'
+                          : supportsPostType
+                            ? 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                            : 'border-slate-900 bg-slate-950/30 opacity-60 hover:opacity-90'
                       }`}
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="text-sm font-medium text-white">{spec.label}</span>
                         <span
                           className={`text-xs ${
@@ -450,9 +502,14 @@ export function App() {
                             : `Max ${spec.max_caption_length} chars`}
                         </span>
                       </div>
-                      <p className="mt-1 text-[11px] text-slate-400">
-                        {summarizeSpecRules(spec)}
-                      </p>
+                      <div className="mt-1 flex items-center justify-between gap-2">
+                        <p className="text-[11px] text-slate-400">{summarizeSpecRules(spec)}</p>
+                        {!supportsPostType && active && (
+                          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">
+                            Mismatch: {postType}
+                          </span>
+                        )}
+                      </div>
                     </button>
                   );
                 })}

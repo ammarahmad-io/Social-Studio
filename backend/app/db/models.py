@@ -94,6 +94,7 @@ class Post(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     title: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     master_caption: Mapped[str] = mapped_column(Text, default="")
+    post_type: Mapped[str] = mapped_column(String(32), default="short_video", nullable=False)  # long_video | short_video | image_carousel | pdf_doc
     status: Mapped[str] = mapped_column(String(32), default="draft", index=True)  # draft | scheduled | publishing | published | failed
     scheduled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { apiFetch } from '../lib/api';
-import type { PlatformSpecsMap } from '../types/specs';
+import type { PlatformSpecsMap, PostType } from '../types/specs';
 import type {
   MediaAssetItem,
   StorageSettings,
@@ -17,9 +17,12 @@ export interface PlatformDraft {
   hashtags: string;
 }
 
+const VALID_POST_TYPES: PostType[] = ['long_video', 'short_video', 'image_carousel', 'pdf_doc'];
+
 interface StudioState {
   // Platform specs / composer
   specs: PlatformSpecsMap;
+  postType: PostType;
   selectedPlacements: string[];
   activePlacementTab: string;
   caption: string; // User thoughts / instructions for AI workflow
@@ -28,6 +31,7 @@ interface StudioState {
   platformDrafts: Record<string, PlatformDraft>;
   loadingSpecs: boolean;
   error: string | null;
+  setPostType: (postType: PostType) => void;
   setCaption: (caption: string) => void;
   setLanguage: (language: ContentLanguage) => void;
   addCompetitorRef: (url: string) => void;
@@ -64,7 +68,8 @@ const emptyDraft: PlatformDraft = { title: '', caption: '', hashtags: '' };
 
 export const useStudioStore = create<StudioState>((set, get) => ({
   specs: {},
-  selectedPlacements: ['instagram_reels', 'tiktok_video', 'youtube_video'],
+  postType: 'short_video',
+  selectedPlacements: ['instagram_reels', 'tiktok_video', 'youtube_shorts'],
   activePlacementTab: 'instagram_reels',
   caption: '',
   language: 'auto',
@@ -73,6 +78,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   loadingSpecs: false,
   error: null,
 
+  setPostType: (postType) => set({ postType }),
   setCaption: (caption) => set({ caption }),
   setLanguage: (language) => set({ language }),
 
@@ -176,7 +182,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   uploadedAssets: [],
   setUploading: (uploading) => set({ uploading }),
   setUploadProgress: (progress) => set({ uploadProgress: progress }),
-  addUploadedAsset: (asset) => set({ uploadedAssets: [asset, ...get().uploadedAssets] }),
+  addUploadedAsset: (asset) => {
+    const inferred = asset.preflight_report?.metadata?.inferred_post_type;
+    const nextPostType =
+      typeof inferred === 'string' && VALID_POST_TYPES.includes(inferred as PostType)
+        ? (inferred as PostType)
+        : get().postType;
+    set({
+      uploadedAssets: [asset, ...get().uploadedAssets],
+      postType: nextPostType,
+    });
+  },
   removeUploadedAsset: (assetId) =>
     set({ uploadedAssets: get().uploadedAssets.filter((a) => a.asset_id !== assetId) }),
 }));

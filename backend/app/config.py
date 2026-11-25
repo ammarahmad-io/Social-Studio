@@ -1,3 +1,4 @@
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import List, Literal, Optional
@@ -125,3 +126,11 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
+
+# Export LangSmith tracing variables into os.environ so LangChain/LangGraph's
+# automatic tracer detects them immediately at startup.
+if settings.LANGSMITH_TRACING and settings.LANGSMITH_API_KEY:
+    os.environ["LANGSMITH_TRACING"] = "true"
+    os.environ["LANGSMITH_API_KEY"] = settings.LANGSMITH_API_KEY
+    os.environ["LANGSMITH_PROJECT"] = settings.LANGSMITH_PROJECT
+

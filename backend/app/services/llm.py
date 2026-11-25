@@ -159,3 +159,103 @@ def invoke_structured_with_telemetry(
         "fallback_reason": fallback_reason,
         "latency_ms": latency_ms,
     }
+
+
+def build_agnes_vision_structured_runnable(
+    schema: Type[T],
+    temperature: float = 0.2,
+    stop_after_attempt: int = 3,
+) -> Runnable:
+    """Build primary Agnes Vision structured output runnable sharing Layer 1 + Layer 2."""
+    if not settings.AGNES_API_KEY:
+        raise RuntimeError("AGNES_API_KEY is not configured in backend/.env.")
+
+    base_llm = ChatOpenAI(
+        model=settings.AGNES_VISION_MODEL,
+        api_key=settings.AGNES_API_KEY,  # type: ignore[arg-type]
+        base_url=settings.AGNES_BASE_URL,
+        temperature=temperature,
+        max_retries=0,
+        timeout=60.0,
+        rate_limiter=AGNES_RATE_LIMITER,
+    )
+    structured = base_llm.with_structured_output(schema, method="function_calling")
+    return structured.with_retry(
+        retry_if_exception_type=OPENAI_RETRY_EXCEPTIONS,
+        wait_exponential_jitter=True,
+        stop_after_attempt=stop_after_attempt,
+    )
+
+
+def build_groq_vision_structured_runnable(
+    schema: Type[T],
+    temperature: float = 0.2,
+    stop_after_attempt: int = 3,
+) -> Runnable:
+    """Build fallback Groq Vision (qwen/qwen3.8-27b) structured output runnable."""
+    if not settings.GROQ_API_KEY:
+        raise RuntimeError("GROQ_API_KEY is not configured in backend/.env.")
+
+    base_groq = ChatGroq(
+        model=settings.GROQ_FALLBACK_VISION_MODEL,
+        api_key=settings.GROQ_API_KEY,  # type: ignore[arg-type]
+        temperature=temperature,
+        max_retries=0,
+        timeout=60.0,
+    )
+    structured = base_groq.with_structured_output(schema, method="function_calling")
+    return structured.with_retry(
+        retry_if_exception_type=GROQ_RETRY_EXCEPTIONS,
+        wait_exponential_jitter=True,
+        stop_after_attempt=stop_after_attempt,
+    )
+
+
+def invoke_vision_structured_with_telemetry(
+    schema: Type[T],
+    messages: List[Any],
+    primary_override: Optional[Runnable] = None,
+    fallback_override: Optional[Runnable] = None,
+) -> Tuple[T, Dict[str, Any]]:
+    """Invoke Agnes Vision primary (Layer 1 + 2), failing over to Groq Vision (Layer 3)."""
+    start = time.perf_counter()
+    fallback_reason: Optional[str] = None
+
+    primary_runnable = primary_override
+    if primary_runnable is None and settings.AGNES_API_KEY:
+        try:
+            primary_runnable = build_agnes_vision_structured_runnable(schema)
+        except Exception as exc:  # noqa: BLE001
+            fallback_reason = f"Agnes Vision setup error: {exc}"
+    elif primary_runnable is None:
+        fallback_reason = "AGNES_API_KEY not set in environment."
+
+    if primary_runnable is not None:
+        try:
+            result = primary_runnable.invoke(messages)
+            if not isinstance(result, schema):
+                result = schema.model_validate(result)
+            latency_ms = int((time.perf_counter() - start) * 1000)
+            return result, {
+                "llm_provider": "agnes",
+                "llm_model": settings.AGNES_VISION_MODEL,
+                "fallback_triggered": False,
+                "fallback_reason": None,
+                "latency_ms": latency_ms,
+            }
+        except Exception as exc:  # noqa: BLE001
+            fallback_reason = f"{type(exc).__name__}: {str(exc)[:240]}"
+            logger.warning("Agnes Vision LLM failed (%s); failing over to Groq Vision.", fallback_reason)
+
+    fallback_runnable = fallback_override or build_groq_vision_structured_runnable(schema)
+    result = fallback_runnable.invoke(messages)
+    if not isinstance(result, schema):
+        result = schema.model_validate(result)
+    latency_ms = int((time.perf_counter() - start) * 1000)
+    return result, {
+        "llm_provider": "groq_fallback",
+        "llm_model": settings.GROQ_FALLBACK_VISION_MODEL,
+        "fallback_triggered": True,
+        "fallback_reason": fallback_reason,
+        "latency_ms": latency_ms,
+    }

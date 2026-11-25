@@ -89,6 +89,9 @@ export interface ContentBrief {
   candidate_keywords: string[];
   duration_sec?: number | null;
   aspect_ratio?: string | null;
+  ocr_text?: string | null;
+  visual_highlights?: string[];
+  alt_texts?: string[];
 }
 
 export interface VideoIngestTelemetry {
@@ -116,4 +119,30 @@ export interface VideoIngestResponse {
   user_action_required: string | null;
   content_brief: ContentBrief | null;
   telemetry: VideoIngestTelemetry;
+}
+
+export interface ImageIngestTelemetry {
+  image_count: number;
+  batch_count: number;
+  total_compressed_bytes: number;
+  llm_provider: 'agnes' | 'groq_fallback' | 'none' | string;
+  llm_model: string;
+  fallback_triggered: boolean;
+  fallback_reason: string | null;
+  timings_ms: {
+    prepare_images_ms?: number;
+    vision_ms?: number;
+    vision_batches_ms?: number;
+    synthesis_ms?: number;
+    total_ms?: number;
+  };
+}
+
+export interface ImageIngestResponse {
+  post_id: string;
+  asset_ids: string[];
+  verdict: 'good' | 'unreadable';
+  verdict_reason: string;
+  content_brief: ContentBrief | null;
+  telemetry: ImageIngestTelemetry;
 }

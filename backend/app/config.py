@@ -42,17 +42,24 @@ class Settings(BaseSettings):
     R2_BUCKET_NAME: str | None = None
     R2_PUBLIC_BASE_URL: str | None = None
 
-    # Stage 2: Agnes AI (Primary Structured LLM) & Groq (Whisper ASR + Text Fallback)
+    # Stage 2: Agnes AI (Primary Structured LLM) & Groq (Whisper ASR + Text/Vision Fallback)
     AGNES_API_KEY: str | None = None
     AGNES_BASE_URL: str = "https://apihub.agnes-ai.com/v1"
     AGNES_MODEL: str = "agnes-3.0-flash"
+    AGNES_VISION_MODEL: str = "agnes-3.0-flash"
     AGNES_RPM_LIMIT: int = 15
 
     GROQ_API_KEY: str | None = None
     GROQ_FALLBACK_TEXT_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_FALLBACK_VISION_MODEL: str = "qwen/qwen3.8-27b"
     GROQ_WHISPER_PRIMARY_MODEL: str = "whisper-large-v3-turbo"
     GROQ_WHISPER_ACCURATE_MODEL: str = "whisper-large-v3"
     GROQ_WHISPER_RPM_LIMIT: int = 15
+
+    # Stage 2A: Vision image prep & carousel batching
+    VISION_MAX_IMAGES_PER_BATCH: int = 3
+    VISION_MAX_IMAGE_DIM: int = 1280
+    VISION_JPEG_QUALITY: int = 82
 
     # Optional LangSmith observability
     LANGSMITH_TRACING: bool = False

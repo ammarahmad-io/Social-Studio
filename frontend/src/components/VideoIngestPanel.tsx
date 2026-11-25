@@ -32,7 +32,7 @@ function VerdictBadge({ verdict }: { verdict: VideoIngestResponse['verdict'] }) 
 }
 
 export function VideoIngestPanel() {
-  const { uploadedAssets, language, setCaption } = useStudioStore();
+  const { uploadedAssets, language, caption, setCaption } = useStudioStore();
 
   const confirmedVideos: MediaAssetItem[] = uploadedAssets.filter(
     (a) => a.upload_status === 'confirmed' && a.mime_type.startsWith('video/'),
@@ -71,6 +71,7 @@ export function VideoIngestPanel() {
           asset_id: activeVideo.asset_id,
           post_id: activeVideo.post_id,
           language,
+          user_instructions: caption.trim() || null,
         }),
       });
       setResult(data);

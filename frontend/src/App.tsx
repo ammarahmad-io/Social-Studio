@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { ImageIngestPanel } from './components/ImageIngestPanel';
 import { StorageSettingsDrawer } from './components/StorageSettingsDrawer';
 import { UploadZone } from './components/UploadZone';
 import { VideoIngestPanel } from './components/VideoIngestPanel';
@@ -295,8 +296,9 @@ export function App() {
               </div>
             </section>
 
-            {/* 3. Stage 2 Video Ingestion & Quality Gate Evaluation Panel */}
+            {/* 3. Stage 2 AI Ingestion Evaluation Panels */}
             <VideoIngestPanel />
+            <ImageIngestPanel />
 
             {/* 3. Per-Platform Tabbed Output & SEO Editor */}
             <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/60 p-6">

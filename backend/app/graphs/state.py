@@ -31,10 +31,23 @@ class ContentBrief(BaseModel):
     transcript_text: str = Field(..., description="Cleaned, readable transcript of the video")
     candidate_keywords: List[str] = Field(
         default_factory=list,
-        description="5-10 search/topic keywords extracted from the speech",
+        description="5-10 search/topic keywords extracted from the speech or visual content (no # prefixes)",
     )
     duration_sec: Optional[float] = None
     aspect_ratio: Optional[str] = None
+    # Workflow 2A (Image & Carousel) optional fields
+    ocr_text: Optional[str] = Field(
+        default=None,
+        description="Combined visible on-screen text read from images/slides",
+    )
+    visual_highlights: List[str] = Field(
+        default_factory=list,
+        description="Notable visual elements, subjects, colors, and layout cues",
+    )
+    alt_texts: List[str] = Field(
+        default_factory=list,
+        description="Ordered accessibility alt-text strings, one per slide/image",
+    )
 
 
 class VideoGateOutput(BaseModel):
@@ -77,3 +90,53 @@ class VideoIngestionState(TypedDict, total=False):
     llm_telemetry: Dict[str, Any]
     timings_ms: Dict[str, int]
     user_action_required: Optional[str]
+
+
+# --------------------------------------------------------------------------- #
+# Workflow 2A: Image & Carousel Ingestion Schemas & State
+# --------------------------------------------------------------------------- #
+class SlideAnalysis(BaseModel):
+    slide_index: int = Field(..., ge=1, description="1-based slide index in the carousel")
+    visual_summary: str = Field(..., description="Concise summary of the visual scene/layout")
+    ocr_text: str = Field(default="", description="Exact readable on-screen text in this slide")
+    alt_text: str = Field(..., description="Accessible alt-text description for this slide")
+    hook_or_takeaway: str = Field(..., description="Main headline, hook, or takeaway of this slide")
+
+
+class BatchSlideOutput(BaseModel):
+    slides: List[SlideAnalysis] = Field(default_factory=list)
+
+
+class ImageGateOutput(BaseModel):
+    verdict: Literal["good", "unreadable"] = Field(
+        ...,
+        description="'good' if images are readable/understandable; 'unreadable' only if blank/corrupted/unintelligible",
+    )
+    reason: str = Field(..., description="Brief explanation of the verdict")
+    content_brief: Optional[ContentBrief] = Field(
+        default=None,
+        description="Populated with the full ContentBrief when verdict == 'good'",
+    )
+
+
+class ImageIngestionState(TypedDict, total=False):
+    # Inputs
+    post_id: str
+    asset_ids: List[str]
+    media_sources: List[Dict[str, Any]]  # ordered [{asset_id, source, filename, sort_order}]
+    language: str
+    user_instructions: Optional[str]
+    post_type: str
+
+    # Working fields
+    prepared_images: List[Dict[str, Any]]
+    batch_analyses: List[Dict[str, Any]]
+    batch_count: int
+    total_compressed_bytes: int
+
+    # Outputs & telemetry
+    verdict: Literal["good", "unreadable"]
+    verdict_reason: str
+    content_brief: Optional[Dict[str, Any]]
+    llm_telemetry: Dict[str, Any]
+    timings_ms: Dict[str, int]

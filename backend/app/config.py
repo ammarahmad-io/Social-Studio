@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     AGNES_RPM_LIMIT: int = 15
 
     GROQ_API_KEY: str | None = None
-    GROQ_FALLBACK_TEXT_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_FALLBACK_TEXT_MODEL: str = "openai/gpt-oss-120b"
     GROQ_FALLBACK_VISION_MODEL: str = "qwen/qwen3.8-27b"
     GROQ_WHISPER_PRIMARY_MODEL: str = "whisper-large-v3-turbo"
     GROQ_WHISPER_ACCURATE_MODEL: str = "whisper-large-v3"

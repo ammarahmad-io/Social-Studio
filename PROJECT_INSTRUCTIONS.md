@@ -136,7 +136,7 @@
 
 ### Stage 2 — LangGraph Media Ingestion Subgraphs ✅ *(100% Complete — Video + Image/Carousel)*
 - Built `graphs/state.py` (`ContentBrief`, `VideoIngestionState`, `ImageIngestionState`).
-- Built `services/llm.py` (3-layer rate-limited Agnes AI `agnes-3.0-flash` + Groq `llama-3.3-70b-versatile` / `qwen/qwen3.8-27b` failover), `services/transcriber.py` (FFmpeg 16 kHz mono MP3 + Groq Whisper), and `services/vision_prep.py` (1280px Pillow JPEG base64 prep).
+- Built `services/llm.py` (3-layer rate-limited Agnes AI `agnes-3.0-flash` + Groq `openai/gpt-oss-120b` / `qwen/qwen3.8-27b` failover), `services/transcriber.py` (FFmpeg 16 kHz mono MP3 + Groq Whisper), and `services/vision_prep.py` (1280px Pillow JPEG base64 prep).
 - Built `graphs/ingestion/video.py` (Workflow 2B: FFmpeg → Whisper → LLM Quality Gate with non-repeating accurate retry & 0-token `no_speech` guard) and `graphs/ingestion/image_carousel.py` (Workflow 2A: direct 1-call for 1–3 images; 3-slide batched Vision + text synthesis for 4+ slides).
 - Exposed `POST /api/ingest/video` and `POST /api/ingest/images` saving `Post.content_brief` in Neon, with `VideoIngestPanel` & `ImageIngestPanel` evaluation UIs and 12 mocked/CI-safe pytest tests.
 - *v1 Scope Note:* LinkedIn is **Image / Multi-Image Carousel only (up to 20 images)** for v1; **PDF Document** ingestion (`pdf_doc`) is deferred to **v1.1**.

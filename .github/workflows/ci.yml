@@ -1,0 +1,114 @@
+name: Social Studio CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  backend-ci:
+    name: Backend (FastAPI + Neon SQLAlchemy + Preflight)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg (for ffprobe preflight)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install Python & dependencies
+        run: uv sync --frozen
+
+      - name: Verify syntax, ORM mappers, storage, preflight & Neon DB
+        env:
+          SECRET_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SECRET_ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
+        run: |
+          export DATABASE_URL="${SECRET_DATABASE_URL:-postgresql+psycopg://postgres:postgres@localhost:5432/social_studio_ci}"
+          export ENCRYPTION_KEY="${SECRET_ENCRYPTION_KEY:-$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')}"
+
+          uv run python -m compileall -q app
+          uv run python -c "
+          import os, tempfile, pathlib
+          from PIL import Image
+          from sqlalchemy.orm import configure_mappers
+          from app.main import app
+          from app.db.session import Base, init_db
+          from app.db import models
+          from app.specs.registry import get_all_platform_specs
+          from app.services import storage as st
+          from app.services.preflight import run_preflight, inspect_document
+
+          # 1. Verify SQLAlchemy mappers & 5 tables
+          configure_mappers()
+          tables = sorted(Base.metadata.tables.keys())
+          assert tables == ['media_assets', 'post_targets', 'posts', 'social_accounts', 'storage_settings'], tables
+          print('Verified 5 ORM tables:', tables)
+
+          # 2. Verify Platform Specs Registry
+          specs = get_all_platform_specs()
+          assert 'youtube_long' in specs and 'facebook_post' in specs and 'linkedin_post' in specs
+          print('Verified platform specs:', list(specs.keys()))
+
+          # 3. Verify Storage Encryption & Path Traversal Guard
+          tok = st.encrypt_secret('r2-secret')
+          assert st.decrypt_secret(tok) == 'r2-secret'
+          assert st.generate_safe_object_key('id1', 'My Video & Clip.MP4') == 'uploads/id1.mp4'
+
+          # 4. Verify Image Preflight (PNG -> JPEG auto-conversion) & PDF Preflight
+          key = 'uploads/ci-test.png'
+          p = st.get_local_path(key)
+          Image.new('RGBA', (1080, 1350), (255, 0, 0, 128)).save(p)
+          local_cfg = models.StorageSetting(preferred_provider='local', auto_fallback_to_local=True)
+          rep = run_preflight(str(p), 'image/png', p.stat().st_size, ['instagram_feed'], local_cfg, 'local', key)
+          assert rep['converted']['mime_type'] == 'image/jpeg' and rep['placements']['instagram_feed']['passed']
+          p.unlink(missing_ok=True)
+          st.get_local_path(rep['converted']['object_key']).unlink(missing_ok=True)
+
+          pdf_path = pathlib.Path(tempfile.gettempdir()) / 'ci-slide.pdf'
+          pdf_path.write_bytes(b'%PDF-1.4\n1 0 obj << /Type /Page >> endobj\n2 0 obj << /Type /Page >> endobj')
+          pdf_meta = inspect_document(str(pdf_path), pdf_path.stat().st_size, 'application/pdf')
+          assert pdf_meta['inferred_post_type'] == 'pdf_doc' and pdf_meta['page_count'] == 2
+          pdf_path.unlink(missing_ok=True)
+          print('Verified image & PDF preflight checks.')
+
+          # 5. If Neon DATABASE_URL secret is configured, verify live Neon schema sync
+          if os.environ.get('SECRET_DATABASE_URL'):
+              init_db()
+              print('Verified live Neon PostgreSQL connection and schema via init_db().')
+          else:
+              print('SECRET_DATABASE_URL not set yet — skipped live Neon connection check.')
+          "
+
+  frontend-ci:
+    name: Frontend (React 19 + TypeScript + Vite)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck & build production bundle
+        run: npm run build

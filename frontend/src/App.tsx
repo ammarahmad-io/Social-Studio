@@ -1,0 +1,483 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { StorageSettingsDrawer } from './components/StorageSettingsDrawer';
+import { UploadZone } from './components/UploadZone';
+import { useStudioStore, type ContentLanguage } from './store/useStudioStore';
+import type { PlatformPlacementSpec } from './types/specs';
+
+const LANGUAGE_OPTIONS: { value: ContentLanguage; label: string; hint: string }[] = [
+  { value: 'auto', label: 'Auto-Detect', hint: 'Detect from audio/notes' },
+  { value: 'english', label: 'English', hint: 'English transcription & SEO' },
+  { value: 'hinglish', label: 'Hinglish', hint: 'Hindi + English creator mix' },
+];
+
+function formatDurationBadge(seconds?: number | null): string | null {
+  if (!seconds) return null;
+  if (seconds >= 3600) return `up to ${Math.round(seconds / 3600)}h`;
+  if (seconds >= 60) return `max ${Math.round(seconds / 60)}m`;
+  return `max ${seconds}s`;
+}
+
+function summarizeSpecRules(spec: PlatformPlacementSpec): string {
+  const parts: string[] = [];
+  if (spec.image && spec.video) parts.push('Image/Video');
+  else if (spec.video) parts.push('Video');
+  else if (spec.image) parts.push('Image');
+
+  const ratios = spec.video?.recommended_aspect_ratios ?? spec.image?.recommended_aspect_ratios;
+  if (ratios?.length) parts.push(ratios.slice(0, 2).join(', '));
+
+  const dur = formatDurationBadge(spec.video?.max_duration_sec);
+  if (dur) parts.push(dur);
+
+  if (spec.supports_carousel) parts.push(`Carousel (${spec.max_media_items})`);
+
+  return parts.join(' · ');
+}
+
+export function App() {
+  const {
+    specs,
+    selectedPlacements,
+    activePlacementTab,
+    caption,
+    language,
+    competitorRefs,
+    platformDrafts,
+    loadingSpecs,
+    error,
+    storageSettings,
+    storageNotice,
+    setCaption,
+    setLanguage,
+    addCompetitorRef,
+    removeCompetitorRef,
+    setActivePlacementTab,
+    updatePlatformDraft,
+    togglePlacement,
+    fetchSpecs,
+    fetchStorageSettings,
+    setStorageNotice,
+  } = useStudioStore();
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [refsOpen, setRefsOpen] = useState(false);
+  const [refInput, setRefInput] = useState('');
+
+  useEffect(() => {
+    fetchSpecs();
+    fetchStorageSettings();
+  }, [fetchSpecs, fetchStorageSettings]);
+
+  // Auto-dismiss fallback notices
+  useEffect(() => {
+    if (!storageNotice) return;
+    const timer = window.setTimeout(() => setStorageNotice(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [storageNotice, setStorageNotice]);
+
+  const specEntries = Object.entries(specs);
+  const isR2 = storageSettings?.preferred_provider === 'r2';
+
+  const currentTabKey =
+    selectedPlacements.includes(activePlacementTab)
+      ? activePlacementTab
+      : selectedPlacements[0] ?? '';
+  const currentSpec = currentTabKey ? specs[currentTabKey] : undefined;
+  const currentDraft = (currentTabKey && platformDrafts[currentTabKey]) || {
+    title: '',
+    caption: '',
+    hashtags: '',
+  };
+  const isYouTubeTab = currentSpec?.platform === 'youtube';
+
+  const handleAddRef = (e: FormEvent) => {
+    e.preventDefault();
+    if (!refInput.trim()) return;
+    addCompetitorRef(refInput);
+    setRefInput('');
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-950 p-6 text-slate-100 md:p-10">
+      <div className="mx-auto max-w-6xl space-y-8">
+        <header className="flex flex-col gap-4 border-b border-slate-800 pb-6 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-white">Social Studio</h1>
+            <p className="text-sm text-slate-400">
+              AI SEO workflow, multi-platform media preflight &amp; publishing studio
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-slate-200 hover:border-indigo-500"
+          >
+            <span className="text-slate-400">Storage:</span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-xs font-medium ring-1 ${
+                isR2
+                  ? 'bg-orange-500/10 text-orange-300 ring-orange-500/30'
+                  : 'bg-sky-500/10 text-sky-300 ring-sky-500/30'
+              }`}
+            >
+              {storageSettings ? (isR2 ? 'Cloudflare R2' : 'Local Host') : '…'}
+            </span>
+            <span aria-hidden>⚙</span>
+          </button>
+        </header>
+
+        {error && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-300">
+            Backend notice: {error}. Start FastAPI on port 8000 to load live platform specs.
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <div className="space-y-6 lg:col-span-2">
+            {/* 1. Media Upload & Preflight */}
+            <UploadZone />
+
+            {/* 2. Your Thoughts / Instructions for AI + Language + Competitor Refs */}
+            <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/60 p-6">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-base font-semibold text-white">
+                      Your Thoughts &amp; AI Workflow Instructions
+                    </h2>
+                    <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-400">
+                      Optional
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Share anything the AI workflow should keep in mind (topic notes, key hooks, promo links, tone, or call-to-action).
+                  </p>
+                </div>
+
+                {/* Language Selector */}
+                <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1">
+                  {LANGUAGE_OPTIONS.map((opt) => {
+                    const active = language === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        title={opt.hint}
+                        onClick={() => setLanguage(opt.value)}
+                        className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                          active
+                            ? 'bg-indigo-600 text-white shadow'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <textarea
+                value={caption}
+                onChange={(e) => setCaption(e.target.value)}
+                rows={4}
+                placeholder="e.g., This video covers our 3-day trip to Hunza. Keep the tone energetic, include our discount code TRAVEL20 in the description, and focus SEO keywords on budget travel..."
+                className="w-full rounded-lg border border-slate-800 bg-slate-950 p-3 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              />
+
+              {/* Expandable Competitor / Reference URLs */}
+              <div className="rounded-lg border border-slate-800/80 bg-slate-950/50 p-3">
+                <button
+                  type="button"
+                  onClick={() => setRefsOpen((prev) => !prev)}
+                  className="flex w-full items-center justify-between text-left text-xs font-medium text-slate-300 hover:text-white"
+                >
+                  <span>
+                    Competitor / Reference URLs (Optional)
+                    {competitorRefs.length > 0 && (
+                      <span className="ml-2 rounded-full bg-indigo-500/20 px-2 py-0.5 text-[11px] text-indigo-300">
+                        {competitorRefs.length} added
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-slate-500">{refsOpen ? '▴ Hide' : '▾ Add links'}</span>
+                </button>
+
+                {refsOpen && (
+                  <div className="mt-3 space-y-3">
+                    <form onSubmit={handleAddRef} className="flex gap-2">
+                      <input
+                        type="url"
+                        value={refInput}
+                        onChange={(e) => setRefInput(e.target.value)}
+                        placeholder="https://www.youtube.com/watch?v=... or competitor post link"
+                        className="flex-1 rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                      >
+                        + Add URL
+                      </button>
+                    </form>
+
+                    {competitorRefs.length > 0 && (
+                      <ul className="flex flex-wrap gap-2">
+                        {competitorRefs.map((url) => (
+                          <li
+                            key={url}
+                            className="inline-flex max-w-full items-center gap-2 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-300"
+                          >
+                            <span className="truncate max-w-xs" title={url}>
+                              {url}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => removeCompetitorRef(url)}
+                              className="text-slate-500 hover:text-rose-400"
+                              aria-label="Remove reference URL"
+                            >
+                              ✕
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* 3. Per-Platform Tabbed Output & SEO Editor */}
+            <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/60 p-6">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-base font-semibold text-white">
+                    Per-Platform Copy &amp; SEO Output
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Each selected placement gets its own tailored title, caption/description, and hashtags checked against that platform&apos;s limit.
+                  </p>
+                </div>
+                {currentSpec && caption.trim() && !currentDraft.caption && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updatePlatformDraft(currentTabKey, { caption: caption.trim() })
+                    }
+                    className="self-start rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:border-indigo-500 hover:text-white"
+                  >
+                    Copy thoughts into {currentSpec.label}
+                  </button>
+                )}
+              </div>
+
+              {selectedPlacements.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-slate-800 p-6 text-center text-xs text-slate-400">
+                  Select at least one placement on the right to preview or edit platform-specific copy.
+                </p>
+              ) : (
+                <>
+                  {/* Placement Tabs */}
+                  <div className="flex flex-wrap gap-1.5 border-b border-slate-800 pb-3">
+                    {selectedPlacements.map((key) => {
+                      const spec = specs[key];
+                      if (!spec) return null;
+                      const draft = platformDrafts[key] ?? { title: '', caption: '', hashtags: '' };
+                      const over = draft.caption.length > spec.max_caption_length;
+                      const isActive = key === currentTabKey;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setActivePlacementTab(key)}
+                          className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                            isActive
+                              ? 'bg-indigo-600 text-white'
+                              : 'border border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700'
+                          }`}
+                        >
+                          <span>{spec.label}</span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] ${
+                              over
+                                ? 'bg-rose-500/20 text-rose-200'
+                                : isActive
+                                  ? 'bg-indigo-800/70 text-indigo-100'
+                                  : 'bg-slate-900 text-slate-400'
+                            }`}
+                          >
+                            {draft.caption.length}/{spec.max_caption_length}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Active Placement Fields */}
+                  {currentSpec && (
+                    <div className="space-y-4 pt-1">
+                      {isYouTubeTab && (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-xs">
+                            <label className="font-medium text-slate-300">
+                              YouTube Video Title
+                            </label>
+                            <span
+                              className={
+                                currentDraft.title.length > 100
+                                  ? 'font-semibold text-rose-400'
+                                  : 'text-slate-400'
+                              }
+                            >
+                              {currentDraft.title.length}/100
+                            </span>
+                          </div>
+                          <input
+                            type="text"
+                            value={currentDraft.title}
+                            onChange={(e) =>
+                              updatePlatformDraft(currentTabKey, { title: e.target.value })
+                            }
+                            placeholder={`SEO title for ${currentSpec.label}...`}
+                            className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                          />
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <label className="font-medium text-slate-300">
+                            {currentTabKey === 'youtube_video'
+                              ? 'YouTube Description'
+                              : `${currentSpec.label} Caption`}
+                          </label>
+                          <span
+                            className={
+                              currentDraft.caption.length > currentSpec.max_caption_length
+                                ? 'font-semibold text-rose-400'
+                                : 'text-slate-400'
+                            }
+                          >
+                            {currentDraft.caption.length} / {currentSpec.max_caption_length} chars
+                          </span>
+                        </div>
+                        <textarea
+                          rows={4}
+                          value={currentDraft.caption}
+                          onChange={(e) =>
+                            updatePlatformDraft(currentTabKey, { caption: e.target.value })
+                          }
+                          placeholder={`AI-generated or custom caption for ${currentSpec.label} (max ${currentSpec.max_caption_length} characters)...`}
+                          className="w-full rounded-lg border border-slate-800 bg-slate-950 p-3 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <label className="font-medium text-slate-300">
+                            Hashtags / SEO Tags
+                          </label>
+                          <span className="text-slate-400">
+                            Max {currentSpec.max_hashtags} tags
+                          </span>
+                        </div>
+                        <input
+                          type="text"
+                          value={currentDraft.hashtags}
+                          onChange={(e) =>
+                            updatePlatformDraft(currentTabKey, { hashtags: e.target.value })
+                          }
+                          placeholder="#travel #vlog #hunza"
+                          className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          </div>
+
+          {/* Right Column: Target Placements */}
+          <section className="h-fit space-y-4 rounded-xl border border-slate-800 bg-slate-900/60 p-6">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-white">Target Placements</h2>
+              <span className="rounded-full bg-indigo-500/10 px-2.5 py-0.5 text-xs font-medium text-indigo-300">
+                {selectedPlacements.length} selected
+              </span>
+            </div>
+            <p className="text-xs text-slate-400">
+              Choose where this post will be published. Media preflight and AI SEO rules adapt to your selection.
+            </p>
+
+            {loadingSpecs ? (
+              <p className="text-sm text-slate-400">Loading platform specs...</p>
+            ) : specEntries.length === 0 ? (
+              <p className="text-xs text-slate-400">
+                No specs loaded yet. Connect the FastAPI server (`GET /api/platform-specs`).
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {specEntries.map(([key, spec]) => {
+                  const active = selectedPlacements.includes(key);
+                  const draftLen = platformDrafts[key]?.caption.length ?? 0;
+                  const overLimit = draftLen > spec.max_caption_length;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => togglePlacement(key)}
+                      className={`w-full rounded-lg border p-3 text-left transition ${
+                        active
+                          ? 'border-indigo-500 bg-indigo-500/10'
+                          : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-medium text-white">{spec.label}</span>
+                        <span
+                          className={`text-xs ${
+                            overLimit
+                              ? 'font-semibold text-rose-400'
+                              : active
+                                ? 'text-indigo-300'
+                                : 'text-slate-500'
+                          }`}
+                        >
+                          {draftLen > 0
+                            ? `${draftLen}/${spec.max_caption_length}`
+                            : `Max ${spec.max_caption_length} chars`}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-400">
+                        {summarizeSpecRules(spec)}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+
+      {storageNotice && (
+        <div className="fixed bottom-6 right-6 z-30 flex max-w-sm items-start gap-3 rounded-lg border border-amber-500/30 bg-slate-900 p-4 text-sm text-amber-200 shadow-xl">
+          <span>{storageNotice}</span>
+          <button
+            type="button"
+            onClick={() => setStorageNotice(null)}
+            className="text-amber-400 hover:text-white"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      <StorageSettingsDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
+    </div>
+  );
+}
+
+export default App;

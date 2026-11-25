@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ImageIngestPanel } from './components/ImageIngestPanel';
+import { ResearchPanel } from './components/ResearchPanel';
+import { SearchSettingsDrawer } from './components/SearchSettingsDrawer';
 import { StorageSettingsDrawer } from './components/StorageSettingsDrawer';
 import { UploadZone } from './components/UploadZone';
 import { VideoIngestPanel } from './components/VideoIngestPanel';
@@ -58,6 +60,7 @@ export function App() {
     error,
     storageSettings,
     storageNotice,
+    searchSettings,
     setPostType,
     setCaption,
     setLanguage,
@@ -68,17 +71,20 @@ export function App() {
     togglePlacement,
     fetchSpecs,
     fetchStorageSettings,
+    fetchSearchSettings,
     setStorageNotice,
   } = useStudioStore();
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [searchDrawerOpen, setSearchDrawerOpen] = useState(false);
   const [refsOpen, setRefsOpen] = useState(false);
   const [refInput, setRefInput] = useState('');
 
   useEffect(() => {
     fetchSpecs();
     fetchStorageSettings();
-  }, [fetchSpecs, fetchStorageSettings]);
+    fetchSearchSettings();
+  }, [fetchSpecs, fetchStorageSettings, fetchSearchSettings]);
 
   // Auto-dismiss fallback notices
   useEffect(() => {
@@ -119,23 +125,51 @@ export function App() {
               AI SEO workflow, multi-platform media preflight &amp; publishing studio
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setDrawerOpen(true)}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-slate-200 hover:border-indigo-500"
-          >
-            <span className="text-slate-400">Storage:</span>
-            <span
-              className={`rounded-full px-2 py-0.5 text-xs font-medium ring-1 ${
-                isR2
-                  ? 'bg-orange-500/10 text-orange-300 ring-orange-500/30'
-                  : 'bg-sky-500/10 text-sky-300 ring-sky-500/30'
-              }`}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSearchDrawerOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-slate-200 hover:border-indigo-500"
             >
-              {storageSettings ? (isR2 ? 'Cloudflare R2' : 'Local Host') : '…'}
-            </span>
-            <span aria-hidden>⚙</span>
-          </button>
+              <span className="text-slate-400">Search:</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-medium ring-1 ${
+                  searchSettings?.preferred_provider === 'tavily'
+                    ? 'bg-emerald-500/10 text-emerald-300 ring-emerald-500/30'
+                    : searchSettings?.preferred_provider === 'off'
+                      ? 'bg-slate-800 text-slate-400 ring-slate-700'
+                      : 'bg-indigo-500/10 text-indigo-300 ring-indigo-500/30'
+                }`}
+              >
+                {searchSettings
+                  ? searchSettings.preferred_provider === 'tavily'
+                    ? 'Tavily Cloud'
+                    : searchSettings.preferred_provider === 'off'
+                      ? 'Off'
+                      : 'Wigolo Local'
+                  : '…'}
+              </span>
+              <span aria-hidden>⚙</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-slate-200 hover:border-indigo-500"
+            >
+              <span className="text-slate-400">Storage:</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-medium ring-1 ${
+                  isR2
+                    ? 'bg-orange-500/10 text-orange-300 ring-orange-500/30'
+                    : 'bg-sky-500/10 text-sky-300 ring-sky-500/30'
+                }`}
+              >
+                {storageSettings ? (isR2 ? 'Cloudflare R2' : 'Local Host') : '…'}
+              </span>
+              <span aria-hidden>⚙</span>
+            </button>
+          </div>
         </header>
 
         {error && (
@@ -298,6 +332,9 @@ export function App() {
             {/* 3. Stage 2 AI Ingestion Evaluation Panels */}
             <VideoIngestPanel />
             <ImageIngestPanel />
+
+            {/* 3A. Stage 3A Web Research Evaluation Panel */}
+            <ResearchPanel />
 
             {/* 3. Per-Platform Tabbed Output & SEO Editor */}
             <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/60 p-6">
@@ -538,6 +575,7 @@ export function App() {
       )}
 
       <StorageSettingsDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
+      <SearchSettingsDrawer open={searchDrawerOpen} onClose={() => setSearchDrawerOpen(false)} />
     </div>
   );
 }

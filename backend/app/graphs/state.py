@@ -140,3 +140,78 @@ class ImageIngestionState(TypedDict, total=False):
     content_brief: Optional[Dict[str, Any]]
     llm_telemetry: Dict[str, Any]
     timings_ms: Dict[str, int]
+
+
+# --------------------------------------------------------------------------- #
+# Stage 3 — Workflow 3A: Web Research Schemas & State
+# --------------------------------------------------------------------------- #
+class PlannedQueries(BaseModel):
+    topic_query: str = Field(
+        ...,
+        description="Concise 4-8 word keyword search query for fresh facts, official naming, and current context",
+    )
+    platform_angle_query: str = Field(
+        ...,
+        description="Concise 4-8 word keyword query for high-performing titles, hooks, or post structures on selected platforms",
+    )
+    instruction_query: Optional[str] = Field(
+        default=None,
+        description="Optional concise 4-8 word keyword query only when user_instructions adds a distinct angle, product, or audience",
+    )
+    rationale: str = Field(..., description="Brief explanation of why these search queries were chosen")
+
+
+class ResearchSource(BaseModel):
+    title: str
+    url: str
+    snippet: str = ""
+    provider: str = "wigolo"
+
+
+class ResearchContext(BaseModel):
+    fresh_facts: List[str] = Field(
+        default_factory=list,
+        description="Up-to-date facts, exact official product names, or developments found online",
+    )
+    winning_angles_and_hooks: List[str] = Field(
+        default_factory=list,
+        description="Proven title patterns, curiosity hooks, and framing angles observed in search results",
+    )
+    trending_keywords: List[str] = Field(
+        default_factory=list,
+        description="Clean multi-word SEO keywords/phrases (NO # prefixes)",
+    )
+    platform_best_practices: List[str] = Field(
+        default_factory=list,
+        description="Specific approaches suited to the selected target placements",
+    )
+    competitor_takeaways: List[str] = Field(
+        default_factory=list,
+        description="Insights extracted from any pasted Competitor / Reference URLs",
+    )
+    sources: List[ResearchSource] = Field(default_factory=list)
+
+
+class WebResearchState(TypedDict, total=False):
+    # Inputs
+    post_id: str
+    content_brief: Dict[str, Any]
+    user_instructions: Optional[str]
+    competitor_refs: List[str]
+    target_placements: List[str]
+    language: str
+    search_cfg: Any  # SearchSetting instance passed at runtime
+
+    # Working fields
+    planned_queries: List[str]
+    query_plan_rationale: str
+    raw_hits: List[Dict[str, Any]]
+    fetched_refs: List[Dict[str, Any]]
+
+    # Outputs & telemetry
+    research_context: Dict[str, Any]
+    search_provider_used: str
+    fallback_triggered: bool
+    fallback_reason: Optional[str]
+    llm_telemetry: Dict[str, Any]
+    timings_ms: Dict[str, int]

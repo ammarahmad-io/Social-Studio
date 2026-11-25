@@ -32,7 +32,7 @@ function VerdictBadge({ verdict }: { verdict: VideoIngestResponse['verdict'] }) 
 }
 
 export function VideoIngestPanel() {
-  const { uploadedAssets, language, caption, setCaption } = useStudioStore();
+  const { uploadedAssets, language, caption, setCaption, setActiveIngestion } = useStudioStore();
 
   const confirmedVideos: MediaAssetItem[] = uploadedAssets.filter(
     (a) => a.upload_status === 'confirmed' && a.mime_type.startsWith('video/'),
@@ -75,6 +75,9 @@ export function VideoIngestPanel() {
         }),
       });
       setResult(data);
+      if (data.post_id && data.content_brief) {
+        setActiveIngestion(data.post_id, data.content_brief);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Video ingestion failed.');
     } finally {

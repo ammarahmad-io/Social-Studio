@@ -10,7 +10,7 @@ function formatBytesKb(bytes: number): string {
 }
 
 export function ImageIngestPanel() {
-  const { uploadedAssets, language, caption } = useStudioStore();
+  const { uploadedAssets, language, caption, setActiveIngestion } = useStudioStore();
 
   const confirmedImages: MediaAssetItem[] = uploadedAssets.filter(
     (a) => a.upload_status === 'confirmed' && a.mime_type.startsWith('image/'),
@@ -74,6 +74,9 @@ export function ImageIngestPanel() {
         }),
       });
       setResult(data);
+      if (data.post_id && data.content_brief) {
+        setActiveIngestion(data.post_id, data.content_brief);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Image ingestion failed.');
     } finally {

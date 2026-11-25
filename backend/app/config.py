@@ -61,6 +61,15 @@ class Settings(BaseSettings):
     VISION_MAX_IMAGE_DIM: int = 1280
     VISION_JPEG_QUALITY: int = 82
 
+    # Stage 3A: Web Research Layer (Wigolo Local + Tavily Cloud)
+    DEFAULT_SEARCH_PROVIDER: Literal["wigolo", "tavily", "off"] = "wigolo"
+    WIGOLO_BASE_URL: str = "http://127.0.0.1:3333"
+    WIGOLO_TIMEOUT_SEC: float = 20.0
+    TAVILY_API_KEY: str | None = None
+    RESEARCH_MAX_QUERIES: int = 3
+    RESEARCH_MAX_RESULTS_PER_QUERY: int = 5
+    RESEARCH_MAX_REFERENCE_URLS: int = 3
+
     # Optional LangSmith observability
     LANGSMITH_TRACING: bool = False
     LANGSMITH_API_KEY: str | None = None
@@ -82,7 +91,7 @@ class Settings(BaseSettings):
                 return "postgresql+psycopg://" + value[len(prefix):]
         return value
 
-    @field_validator("BACKEND_PUBLIC_URL", "AGNES_BASE_URL")
+    @field_validator("BACKEND_PUBLIC_URL", "AGNES_BASE_URL", "WIGOLO_BASE_URL")
     @classmethod
     def _strip_trailing_slash(cls, value: str) -> str:
         return value.rstrip("/")
@@ -96,6 +105,7 @@ class Settings(BaseSettings):
         "R2_PUBLIC_BASE_URL",
         "AGNES_API_KEY",
         "GROQ_API_KEY",
+        "TAVILY_API_KEY",
         "LANGSMITH_API_KEY",
         mode="before",
     )

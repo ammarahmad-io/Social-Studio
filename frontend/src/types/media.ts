@@ -149,3 +149,73 @@ export interface ImageIngestResponse {
   content_brief: ContentBrief | null;
   telemetry: ImageIngestTelemetry;
 }
+
+export type SearchProvider = 'wigolo' | 'tavily' | 'off';
+
+export interface SearchSettings {
+  preferred_provider: SearchProvider;
+  auto_fallback: boolean;
+  wigolo_base_url: string;
+  has_tavily_key: boolean;
+  tavily_key_hint: string | null;
+}
+
+export interface SearchSettingsUpdate {
+  preferred_provider: SearchProvider;
+  auto_fallback: boolean;
+  wigolo_base_url?: string;
+  tavily_api_key?: string;
+  clear_tavily_key?: boolean;
+}
+
+export interface TestSearchPayload {
+  provider: 'wigolo' | 'tavily';
+  wigolo_base_url?: string;
+  tavily_api_key?: string;
+}
+
+export interface TestSearchResult {
+  ok: boolean;
+  provider: string;
+  message: string;
+}
+
+export interface ResearchSource {
+  title: string;
+  url: string;
+  snippet: string;
+  provider: string;
+}
+
+export interface ResearchContext {
+  fresh_facts: string[];
+  winning_angles_and_hooks: string[];
+  trending_keywords: string[];
+  platform_best_practices: string[];
+  competitor_takeaways: string[];
+  sources: ResearchSource[];
+}
+
+export interface WebResearchTelemetry {
+  search_provider_used: 'wigolo' | 'tavily' | 'off' | 'none' | string;
+  fallback_triggered: boolean;
+  fallback_reason: string | null;
+  queries_run: number;
+  sources_found: number;
+  urls_fetched: number;
+  llm_provider: string;
+  llm_model: string;
+  timings_ms: {
+    plan_queries_ms?: number;
+    search_ms?: number;
+    synthesize_ms?: number;
+    total_ms?: number;
+  };
+}
+
+export interface WebResearchResponse {
+  post_id: string;
+  research_context: ResearchContext;
+  planned_queries: string[];
+  telemetry: WebResearchTelemetry;
+}

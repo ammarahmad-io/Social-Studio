@@ -2,11 +2,16 @@ import { create } from 'zustand';
 import { apiFetch } from '../lib/api';
 import type { PlatformSpecsMap, PostType } from '../types/specs';
 import type {
+  ContentBrief,
   MediaAssetItem,
+  SearchSettings,
+  SearchSettingsUpdate,
   StorageSettings,
   StorageSettingsUpdate,
   TestR2Payload,
   TestR2Result,
+  TestSearchPayload,
+  TestSearchResult,
 } from '../types/media';
 
 export type ContentLanguage = 'auto' | 'english' | 'hinglish';
@@ -50,6 +55,19 @@ interface StudioState {
   saveStorageSettings: (update: StorageSettingsUpdate) => Promise<boolean>;
   testR2Connection: (payload?: TestR2Payload) => Promise<TestR2Result>;
   setStorageNotice: (notice: string | null) => void;
+
+  // Search settings (Stage 3A)
+  searchSettings: SearchSettings | null;
+  searchLoading: boolean;
+  searchError: string | null;
+  fetchSearchSettings: () => Promise<void>;
+  saveSearchSettings: (update: SearchSettingsUpdate) => Promise<boolean>;
+  testSearchConnection: (payload: TestSearchPayload) => Promise<TestSearchResult>;
+
+  // Active ingested post (for Stage 3A Web Research & Stage 3B SEO)
+  activePostId: string | null;
+  latestContentBrief: ContentBrief | null;
+  setActiveIngestion: (postId: string | null, brief: ContentBrief | null) => void;
 
   // Uploads
   uploading: boolean;
@@ -177,6 +195,55 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   setStorageNotice: (notice) => set({ storageNotice: notice }),
+
+  searchSettings: null,
+  searchLoading: false,
+  searchError: null,
+
+  fetchSearchSettings: async () => {
+    set({ searchLoading: true, searchError: null });
+    try {
+      const data = await apiFetch<SearchSettings>('/api/search/settings');
+      set({ searchSettings: data, searchLoading: false });
+    } catch (err) {
+      set({ searchError: errorMessage(err, 'Failed to load search settings'), searchLoading: false });
+    }
+  },
+
+  saveSearchSettings: async (update) => {
+    set({ searchLoading: true, searchError: null });
+    try {
+      const data = await apiFetch<SearchSettings>('/api/search/settings', {
+        method: 'PUT',
+        body: JSON.stringify(update),
+      });
+      set({ searchSettings: data, searchLoading: false });
+      return true;
+    } catch (err) {
+      set({ searchError: errorMessage(err, 'Failed to save search settings'), searchLoading: false });
+      return false;
+    }
+  },
+
+  testSearchConnection: async (payload) => {
+    try {
+      return await apiFetch<TestSearchResult>('/api/search/test', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        provider: payload.provider,
+        message: errorMessage(err, 'Search connection test failed'),
+      };
+    }
+  },
+
+  activePostId: null,
+  latestContentBrief: null,
+  setActiveIngestion: (postId, brief) =>
+    set({ activePostId: postId, latestContentBrief: brief }),
 
   uploading: false,
   uploadProgress: 0,

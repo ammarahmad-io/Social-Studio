@@ -51,3 +51,9 @@ def init_db() -> None:
                 "post_type VARCHAR(32) NOT NULL DEFAULT 'short_video'"
             )
         )
+        conn.execute(
+            text(
+                "ALTER TABLE posts ADD COLUMN IF NOT EXISTS "
+                "research_context JSONB"
+            )
+        )

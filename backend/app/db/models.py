@@ -60,6 +60,20 @@ class StorageSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class SearchSetting(Base):
+    """Singleton row holding the user-selected web search provider and Fernet-encrypted Tavily key."""
+
+    __tablename__ = "search_settings"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    preferred_provider: Mapped[str] = mapped_column(String(16), default="wigolo", nullable=False)  # wigolo | tavily | off
+    auto_fallback: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    wigolo_base_url: Mapped[str] = mapped_column(String(255), default="http://127.0.0.1:3333", nullable=False)
+    tavily_api_key_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    tavily_key_hint: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class MediaAsset(Base):
     """Uploaded media (images/videos) stored on R2 or Local Host, with preflight metadata."""
 
@@ -103,6 +117,7 @@ class Post(Base):
     language: Mapped[str] = mapped_column(String(32), default="english", nullable=False)  # english | hinglish | auto
     content_brief: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
     competitor_refs: Mapped[Optional[List[str]]] = mapped_column(JSONB, nullable=True)
+    research_context: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

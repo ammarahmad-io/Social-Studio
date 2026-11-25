@@ -24,6 +24,22 @@ class SearchProviderError(Exception):
 # --------------------------------------------------------------------------- #
 # Masking & Active Config Helpers
 # --------------------------------------------------------------------------- #
+def validate_tavily_key_format(raw_key: str) -> str:
+    """Validate that a Tavily API key is a clean single-line ASCII token starting with 'tvly-'."""
+    cleaned = raw_key.strip()
+    if (
+        not cleaned
+        or not cleaned.isascii()
+        or any(ch.isspace() for ch in cleaned)
+        or len(cleaned) > 256
+        or not cleaned.startswith("tvly-")
+    ):
+        raise ValueError(
+            "Invalid Tavily API key format. Expected a single-line ASCII key starting with 'tvly-'."
+        )
+    return cleaned
+
+
 def mask_api_key(raw_key: str) -> str:
     """Return a safe masked hint like 'tvly-••••9a4c'."""
     cleaned = raw_key.strip()
@@ -60,13 +76,19 @@ def get_active_search_config(db: Session) -> SearchSetting:
 
 
 def resolve_tavily_key(search_cfg: SearchSetting) -> Optional[str]:
-    """Decrypt saved Tavily key in memory, falling back to env TAVILY_API_KEY if DB is empty."""
+    """Decrypt saved Tavily key in memory, falling back to env TAVILY_API_KEY if DB is empty/invalid."""
     if search_cfg.tavily_api_key_encrypted:
         try:
-            return decrypt_secret(search_cfg.tavily_api_key_encrypted)
+            decrypted = decrypt_secret(search_cfg.tavily_api_key_encrypted)
+            return validate_tavily_key_format(decrypted)
         except ValueError as exc:
-            logger.warning("Stored Tavily key could not be decrypted: %s", exc)
-    return settings.TAVILY_API_KEY
+            logger.warning("Stored Tavily key invalid or unreadable (%s); checking env fallback.", exc)
+    if settings.TAVILY_API_KEY:
+        try:
+            return validate_tavily_key_format(settings.TAVILY_API_KEY)
+        except ValueError:
+            return None
+    return None
 
 
 def has_tavily_key(search_cfg: SearchSetting) -> bool:

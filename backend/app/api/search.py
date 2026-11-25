@@ -2,7 +2,7 @@
 
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,7 @@ from app.services.search_provider import (
     resolve_tavily_key,
     test_tavily_connection,
     test_wigolo_connection,
+    validate_tavily_key_format,
 )
 from app.services.storage import encrypt_secret
 
@@ -85,7 +86,10 @@ def update_search_settings(
         cfg.tavily_api_key_encrypted = None
         cfg.tavily_key_hint = None
     elif payload.tavily_api_key and payload.tavily_api_key.strip():
-        raw_key = payload.tavily_api_key.strip()
+        try:
+            raw_key = validate_tavily_key_format(payload.tavily_api_key)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         cfg.tavily_api_key_encrypted = encrypt_secret(raw_key)
         cfg.tavily_key_hint = mask_api_key(raw_key)
 
@@ -107,6 +111,13 @@ def test_search_provider(
         ok, message = test_wigolo_connection(target_url)
         return TestSearchResponse(ok=ok, provider="wigolo", message=message)
 
-    raw_key = (payload.tavily_api_key or "").strip() or resolve_tavily_key(cfg)
-    ok, message = test_tavily_connection(raw_key)
+    raw_key = (payload.tavily_api_key or "").strip()
+    if raw_key:
+        try:
+            raw_key = validate_tavily_key_format(raw_key)
+        except ValueError as exc:
+            return TestSearchResponse(ok=False, provider="tavily", message=str(exc))
+    else:
+        raw_key = resolve_tavily_key(cfg) or ""
+    ok, message = test_tavily_connection(raw_key or None)
     return TestSearchResponse(ok=ok, provider="tavily", message=message)

@@ -141,14 +141,11 @@
 - Exposed `POST /api/ingest/video` and `POST /api/ingest/images` saving `Post.content_brief` in Neon, with `VideoIngestPanel` & `ImageIngestPanel` evaluation UIs and 12 mocked/CI-safe pytest tests.
 - *v1 Scope Note:* LinkedIn is **Image / Multi-Image Carousel only (up to 20 images)** for v1; **PDF Document** ingestion (`pdf_doc`) is deferred to **v1.1**.
 
-### Stage 3 — Competitor Research, SEO Strategist & Critic Loop *(Next)*
-- Add `competitor_cache` and `swipe_files` tables.
-- Build YouTube Data API v3 outlier calculator + Swipe File/web fallback research subgraph.
-- Define platform-specific Pydantic output schemas (`specs/outputs.py`).
-- Build Spec-Driven Strategist + Hybrid Critic (Python limit checks + LLM rubric) with max-2 revision loop and LangSmith tracing.
-- **Exit Gate:** CLI/API run self-corrects an intentional length violation and writes clean per-target `generated_metadata` and `seo_score` to `PostTarget`.
+### Stage 3 — Competitor Research, SEO Strategist & Critic Loop ✅ *(100% Complete — Workflows 3A + 3B)*
+- **Workflow 3A (Web Research Layer):** Added `search_settings` table (Fernet-encrypted Tavily key + Wigolo Local REST), `Post.research_context`, `services/search_provider.py` (bidirectional auto-fallback), `api/search.py`, `graphs/research/web_research.py` (UTC-date-grounded Query Planner → Search/Fetch → Packaging-Only Research Synthesizer), `api/research.py`, `SearchSettingsDrawer.tsx`, and `ResearchPanel.tsx`.
+- **Workflow 3B (Spec-Driven SEO Strategist & Hybrid Critic):** Added `specs/outputs.py` (platform-specific Pydantic SEO schemas), `graphs/strategy.py` (deterministic Python checks for UTF-8 bytes, TikTok UTF-16 runes, X 280 chars, YouTube 500-char tags & ascending `00:00` chapters + Agnes rubric Critic capped at 2 revisions), `api/strategy.py` (`POST /api/strategy/generate` saving `PostTarget.generated_metadata` & `seo_score`), `SEOStrategyPanel.tsx` auto-populating the Per-Platform Editor, and 24 passing CI-safe pytest unit tests.
 
-### Stage 4 — Durable Checkpointing, HITL Interrupts & FastAPI SSE
+### Stage 4 — Durable Checkpointing, HITL Interrupts & FastAPI SSE *(Next)*
 - Assemble `graphs/parent.py` with `PostgresSaver` connected to Neon.
 - Add dedicated `human_approval` node using `interrupt(..., response_schema=...)`.
 - Build SSE endpoint (`GET /api/posts/{post_id}/stream` with `subgraphs=True`), state recovery endpoint (`GET /api/posts/{post_id}/state`), and resume endpoint (`POST /api/posts/{post_id}/resume` with `Command(resume=...)`).

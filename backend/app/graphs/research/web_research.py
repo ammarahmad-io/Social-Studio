@@ -9,6 +9,7 @@ Pipeline:
 import json
 import logging
 import time
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -28,17 +29,29 @@ from app.specs.registry import PLATFORM_SPECS_REGISTRY
 
 logger = logging.getLogger(__name__)
 
-QUERY_PLANNER_SYSTEM_PROMPT = """You are a Web Research Query Planner for Social Studio.
+def _today_utc_str() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def build_query_planner_system_prompt() -> str:
+    today = _today_utc_str()
+    return f"""You are a Web Research Query Planner for Social Studio.
+Today's date is {today} (UTC). Never assume an earlier year like 2024 or 2025 when the creator's topic or search context is current.
 Given a post's ContentBrief, target social placements, and optional creator instructions, generate 2 to 3 concise KEYWORD-STYLE search queries (strictly 4 to 8 words each — NEVER verbose natural-language questions).
 
 Rules:
 1. `topic_query`: 4–8 keywords to verify fresh facts, exact official product/feature naming, and current developments around the main topic.
-2. `platform_angle_query`: 4–8 keywords to discover top-performing title patterns, curiosity hooks, or framing angles for this topic on the chosen platforms (e.g., YouTube Shorts, LinkedIn, Instagram).
+2. `platform_angle_query`: 4–8 keywords to discover top-performing title patterns, curiosity hooks, or metadata framing angles for this topic on the chosen platforms (e.g., YouTube Shorts, LinkedIn, Instagram).
 3. `instruction_query`: Optional 4–8 keywords ONLY if `user_instructions` introduces a distinct product, angle, event, or target audience not already covered by `topic_query`. Otherwise leave `null`.
 4. Keep queries crisp, search-engine-friendly, and free of quotes or boolean clutter.
 """
 
-SYNTHESIZER_SYSTEM_PROMPT = """You are a Social Media SEO Research Synthesizer for Social Studio.
+
+def build_synthesizer_system_prompt() -> str:
+    today = _today_utc_str()
+    return f"""You are a Social Media SEO Research Synthesizer for Social Studio.
+Today's date is {today} (UTC). CRITICAL DATE RULE: Trust and preserve exact dates from the provided search results (e.g., {today[:4]}). NEVER rewrite, "correct", or downgrade newer dates from search results back to earlier years such as 2025 or 2024.
+
 You receive:
 - The creator's ContentBrief and optional creator instructions
 - Selected target platforms
@@ -46,11 +59,11 @@ You receive:
 - Any fetched Competitor / Reference URL excerpts
 
 Distill these inputs into a crisp, high-signal `ResearchContext`:
-- `fresh_facts`: Concrete up-to-date facts, exact official product/brand names, pricing, dates, or recent releases verified in the search results.
-- `winning_angles_and_hooks`: Proven title patterns, curiosity hooks, and content framing angles observed in top-ranking results.
-- `trending_keywords`: 6–12 clean multi-word SEO search keywords/phrases (NEVER include `#` prefixes).
-- `platform_best_practices`: Specific actionable tips suited to the selected target placements (e.g., YouTube Shorts title/hook pacing, LinkedIn carousel formatting, Instagram discovery).
-- `competitor_takeaways`: Concrete insights extracted from any pasted Competitor / Reference URLs (leave empty if none were fetched).
+- `fresh_facts`: Concrete up-to-date facts, exact official product/brand names, pricing, launch dates (preserving exact year from sources), or recent developments verified in the search results.
+- `winning_angles_and_hooks`: Proven title patterns, curiosity hooks, and content framing angles observed in top-ranking results (using current year {today[:4]} if referencing a year).
+- `trending_keywords`: 6–12 clean multi-word SEO search keywords/phrases (NEVER include `#` prefixes, and never append outdated years like 2025).
+- `platform_best_practices`: STRICTLY post-upload packaging, copywriting, metadata, and discoverability tactics ONLY — such as title phrasing, first-line description hooks, keyword placement, hashtag count, pinned comment CTAs, and cover/thumbnail text. NEVER include filming, camera, pacing, video length, cuts, voiceover, or video editing advice (the media is already edited and uploaded).
+- `competitor_takeaways`: Concrete packaging/messaging insights extracted from any pasted Competitor / Reference URLs (leave empty if none were fetched).
 - `sources`: Top relevant verified sources from the provided search hits / fetched references.
 
 Stay grounded strictly in the provided search results and brief — never hallucinate URLs or facts.
@@ -116,7 +129,7 @@ def plan_queries_node(state: WebResearchState) -> Dict[str, Any]:
 
     plan, tel = invoke_structured_with_telemetry(
         PlannedQueries,
-        [SystemMessage(content=QUERY_PLANNER_SYSTEM_PROMPT), HumanMessage(content=prompt)],
+        [SystemMessage(content=build_query_planner_system_prompt()), HumanMessage(content=prompt)],
     )
     timings["plan_queries_ms"] = int(tel.get("latency_ms", 0))
 
@@ -218,7 +231,7 @@ def synthesize_research_node(state: WebResearchState) -> Dict[str, Any]:
 
     research_ctx, synth_tel = invoke_structured_with_telemetry(
         ResearchContext,
-        [SystemMessage(content=SYNTHESIZER_SYSTEM_PROMPT), HumanMessage(content=prompt)],
+        [SystemMessage(content=build_synthesizer_system_prompt()), HumanMessage(content=prompt)],
     )
     timings["synthesize_ms"] = int(synth_tel.get("latency_ms", 0))
 

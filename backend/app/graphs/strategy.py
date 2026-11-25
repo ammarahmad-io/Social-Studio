@@ -1,0 +1,411 @@
+"""Stage 3 (Workflow 3B): Spec-Driven SEO Strategist + Hybrid Critic Loop.
+
+Code for Rules, LLMs for Judgment:
+  strategist_node -> critic_node
+      |-- (not passed and revision_count < 2) -> prepare_revision_node -> strategist_node
+      +-- (otherwise) -> END
+"""
+
+import json
+import logging
+import re
+import time
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Literal, Optional, TypedDict
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from langgraph.graph import END, START, StateGraph
+
+from app.config import settings
+from app.services.llm import invoke_structured_with_telemetry
+from app.specs.outputs import (
+    CriticVerdict,
+    get_output_schema_for_spec,
+    normalize_to_editor_fields,
+)
+from app.specs.registry import PLATFORM_SPECS_REGISTRY, PlatformPlacementSpec
+
+logger = logging.getLogger(__name__)
+
+MAX_REVISIONS = 2
+_TIMESTAMP_LINE_RE = re.compile(r"(?m)^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\b")
+
+
+class SEOStrategyState(TypedDict, total=False):
+    # Inputs
+    post_id: str
+    spec_key: str
+    content_brief: Dict[str, Any]
+    research_context: Optional[Dict[str, Any]]
+    user_instructions: Optional[str]
+    language: str
+
+    # Working / loop state
+    revision_count: int
+    draft_metadata: Dict[str, Any]
+    deterministic_violations: List[str]
+    critic_feedback: List[str]
+    critic_strengths: List[str]
+
+    # Outputs & telemetry
+    seo_score: int
+    passed: bool
+    editor_fields: Dict[str, str]
+    llm_telemetry: Dict[str, Any]
+    timings_ms: Dict[str, int]
+
+
+def _today_utc() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _parse_timestamp_sec(hrs: Optional[str], mins: str, secs: str) -> int:
+    return (int(hrs) * 3600 if hrs else 0) + int(mins) * 60 + int(secs)
+
+
+def _utf16_rune_len(text: str) -> int:
+    """Count UTF-16 code units (used by TikTok's 2,200-rune caption limit)."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+# --------------------------------------------------------------------------- #
+# Deterministic Python Rule Validator (Code for Rules)
+# --------------------------------------------------------------------------- #
+def run_deterministic_checks(
+    spec_key: str,
+    draft: Dict[str, Any],
+    content_brief: Optional[Dict[str, Any]] = None,
+) -> List[str]:
+    """Validate hard platform limits deterministically in pure Python before LLM scoring."""
+    spec: Optional[PlatformPlacementSpec] = PLATFORM_SPECS_REGISTRY.get(spec_key)
+    if spec is None:
+        return [f"Unknown platform spec '{spec_key}'."]
+
+    violations: List[str] = []
+    title = str(draft.get("title") or "").strip()
+    body = str(draft.get("description") or draft.get("caption") or "").strip()
+    hashtags = [str(h) for h in (draft.get("hashtags") or [])]
+    tags = [str(t) for t in (draft.get("tags") or [])]
+
+    if not body:
+        violations.append(f"{spec.label} description/caption cannot be empty.")
+
+    # 1. Title check (YouTube Long-form & Shorts)
+    if spec.max_title_length is not None:
+        if not title:
+            violations.append(f"{spec.label} requires a non-empty title.")
+        elif len(title) > spec.max_title_length:
+            violations.append(
+                f"{spec.label} title is {len(title)} chars (max {spec.max_title_length} chars)."
+            )
+
+    # 2. Body length check (platform-exact units)
+    if spec.platform == "youtube":
+        byte_len = len(body.encode("utf-8"))
+        if byte_len > spec.max_caption_length:
+            violations.append(
+                f"{spec.label} description is {byte_len} UTF-8 bytes (max {spec.max_caption_length} bytes)."
+            )
+    elif spec.platform == "tiktok":
+        rune_len = _utf16_rune_len(body)
+        if rune_len > spec.max_caption_length:
+            violations.append(
+                f"{spec.label} caption is {rune_len} UTF-16 runes (max {spec.max_caption_length} runes)."
+            )
+    elif spec.platform == "x":
+        if len(body) > spec.max_caption_length:
+            violations.append(
+                f"X post is {len(body)} chars (max {spec.max_caption_length} chars)."
+            )
+        follow_up = draft.get("thread_follow_up")
+        if follow_up and len(str(follow_up).strip()) > spec.max_caption_length:
+            violations.append(
+                f"X thread_follow_up is {len(str(follow_up).strip())} chars (max {spec.max_caption_length} chars)."
+            )
+    else:
+        if len(body) > spec.max_caption_length:
+            violations.append(
+                f"{spec.label} caption is {len(body)} chars (max {spec.max_caption_length} chars)."
+            )
+
+    # 3. YouTube Tags total length <= 500 chars
+    if spec.platform == "youtube" and tags:
+        tags_total = sum(len(t) for t in tags) + max(0, len(tags) - 1)
+        if tags_total > 500:
+            violations.append(
+                f"YouTube tags total {tags_total} chars (max 500 chars combined)."
+            )
+        bad_tags = [t for t in tags if t.strip().startswith("#")]
+        if bad_tags:
+            violations.append(
+                f"YouTube keyword tags must not start with '#': {bad_tags[:3]}."
+            )
+
+    # 4. Hashtag count & space-free formatting
+    if len(hashtags) > spec.max_hashtags:
+        violations.append(
+            f"{spec.label} has {len(hashtags)} hashtags (max {spec.max_hashtags})."
+        )
+    for tag in hashtags:
+        stripped = tag.strip()
+        if not stripped.startswith("#"):
+            violations.append(f"Hashtag '{stripped}' must start with '#'.")
+        if " " in stripped:
+            violations.append(f"Hashtag '{stripped}' contains spaces (hashtags must be space-free).")
+
+    # 5. Ascending 00:00 chapter timestamps on YouTube Long-form when timestamps are present
+    if spec_key == "youtube_long":
+        matches = _TIMESTAMP_LINE_RE.findall(body)
+        if matches:
+            seconds = [_parse_timestamp_sec(h or None, m, s) for h, m, s in matches]
+            if seconds[0] != 0:
+                violations.append("YouTube chapters must start at 00:00.")
+            if any(seconds[i] <= seconds[i - 1] for i in range(1, len(seconds))):
+                violations.append("YouTube chapter timestamps must be in strictly ascending order.")
+            duration_sec = (content_brief or {}).get("duration_sec")
+            if isinstance(duration_sec, (int, float)) and duration_sec > 0:
+                if seconds[-1] > duration_sec + 5:
+                    violations.append(
+                        f"Final chapter timestamp ({seconds[-1]}s) exceeds video duration ({duration_sec}s)."
+                    )
+
+    return violations
+
+
+# --------------------------------------------------------------------------- #
+# Prompts
+# --------------------------------------------------------------------------- #
+def _build_strategist_system_prompt(spec: PlatformPlacementSpec) -> str:
+    today = _today_utc()
+    return f"""You are the Spec-Driven Social Media SEO Strategist for Social Studio.
+Today's date is {today} (UTC). CRITICAL DATE RULE: Never rewrite or downgrade dates from the research context back to earlier years like 2025 or 2024. If referencing the current year, use {today[:4]}.
+
+Target Placement Rules (STRICT HARD LIMITS from registry.py):
+- Platform: {spec.platform} ({spec.label})
+- Max Title Length: {spec.max_title_length if spec.max_title_length else 'N/A'}
+- Max Caption / Description Length: {spec.max_caption_length} {'UTF-8 bytes' if spec.platform == 'youtube' else 'UTF-16 runes' if spec.platform == 'tiktok' else 'characters'}
+- Max Hashtags: {spec.max_hashtags} (all hashtags MUST start with '#' and have ZERO spaces, e.g. #ClaudeAI)
+- YouTube Keyword Tags (if applicable): total combined length <= 500 chars, NO '#' prefix.
+
+Packaging & Copywriting Rules:
+- Focus 100% on post-upload copy, titles, descriptions, hooks, discoverability, and CTA packaging.
+- Honor the creator's `user_instructions` (promo codes, links, tone, mentions) if provided.
+- Match the requested language (`english`, `hinglish` natural Roman Hindi-English mix, or `auto` matching the brief).
+- Ground product/feature names and fresh details strictly in `ContentBrief` + `ResearchContext` (never hallucinate features).
+- For `youtube_long`, include chronological `00:00` chapters inside the description when chapters exist in `ContentBrief`.
+- For `x_post`, keep the main `caption` strictly <= 280 characters total.
+"""
+
+
+def _build_critic_system_prompt(spec: PlatformPlacementSpec) -> str:
+    today = _today_utc()
+    return f"""You are the Social Media SEO Critic for Social Studio.
+Today's date is {today} (UTC).
+
+Score the generated {spec.label} SEO draft on a 0-100 rubric:
+- Hook strength & scroll-stopping curiosity (30 pts)
+- Search discoverability & keyword integration from ResearchContext/ContentBrief (25 pts)
+- Platform-native formatting & readability (25 pts)
+- Factual accuracy, exact official naming, and adherence to creator instructions (20 pts)
+
+Rules:
+- If `deterministic_violations` is non-empty, you MUST set `passed = False` and include clear instructions to fix every violation.
+- If there are ZERO deterministic violations and the draft scores >= 80 with strong packaging, set `passed = True`.
+- Never give filming or video-editing advice — evaluate copy, metadata, and packaging ONLY.
+"""
+
+
+# --------------------------------------------------------------------------- #
+# LangGraph Nodes
+# --------------------------------------------------------------------------- #
+def strategist_node(state: SEOStrategyState) -> Dict[str, Any]:
+    """Generate or revise platform-tailored SEO copy using the placement's Pydantic schema."""
+    spec_key = state["spec_key"]
+    spec = PLATFORM_SPECS_REGISTRY[spec_key]
+    output_schema = get_output_schema_for_spec(spec_key)
+    timings = dict(state.get("timings_ms") or {})
+    prev_tel = dict(state.get("llm_telemetry") or {})
+
+    revision_count = int(state.get("revision_count", 0))
+    prior_violations = state.get("deterministic_violations") or []
+    prior_feedback = state.get("critic_feedback") or []
+
+    revision_section = ""
+    if revision_count > 0:
+        revision_section = (
+            f"\n\n--- REVISION #{revision_count} REQUIRED ---\n"
+            f"Previous Draft:\n{json.dumps(state.get('draft_metadata') or {}, ensure_ascii=False, indent=2)}\n"
+            f"Hard Limit Violations to Fix:\n{json.dumps(prior_violations, ensure_ascii=False)}\n"
+            f"Critic Feedback to Address:\n{json.dumps(prior_feedback, ensure_ascii=False)}\n"
+            "Fix EVERY hard limit violation and address the critic feedback strictly."
+        )
+
+    user_prompt = (
+        f"Language: {state.get('language', 'auto')}\n"
+        f"Creator Instructions: {state.get('user_instructions') or 'None'}\n\n"
+        f"ContentBrief:\n{json.dumps(state.get('content_brief') or {}, ensure_ascii=False, indent=2)}\n\n"
+        f"ResearchContext:\n{json.dumps(state.get('research_context') or {}, ensure_ascii=False, indent=2)}"
+        f"{revision_section}"
+    )
+
+    draft_obj, tel = invoke_structured_with_telemetry(
+        output_schema,
+        [
+            SystemMessage(content=_build_strategist_system_prompt(spec)),
+            HumanMessage(content=user_prompt),
+        ],
+    )
+    draft_dict = draft_obj.model_dump()
+    timings["strategist_ms"] = timings.get("strategist_ms", 0) + int(tel.get("latency_ms", 0))
+
+    combined_fallback = bool(prev_tel.get("fallback_triggered") or tel.get("fallback_triggered"))
+    merged_tel = {
+        "llm_provider": "groq_fallback" if combined_fallback else tel.get("llm_provider", "agnes"),
+        "llm_model": tel.get("llm_model", settings.AGNES_MODEL),
+        "fallback_triggered": combined_fallback,
+        "fallback_reason": prev_tel.get("fallback_reason") or tel.get("fallback_reason"),
+        "latency_ms": int(prev_tel.get("latency_ms", 0)) + int(tel.get("latency_ms", 0)),
+    }
+
+    return {
+        "draft_metadata": draft_dict,
+        "editor_fields": normalize_to_editor_fields(spec_key, draft_dict),
+        "llm_telemetry": merged_tel,
+        "timings_ms": timings,
+    }
+
+
+def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
+    """Hybrid Critic: Deterministic Python checks FIRST, then LLM rubric scoring."""
+    spec_key = state["spec_key"]
+    spec = PLATFORM_SPECS_REGISTRY[spec_key]
+    draft_dict = state.get("draft_metadata") or {}
+    timings = dict(state.get("timings_ms") or {})
+    prev_tel = dict(state.get("llm_telemetry") or {})
+
+    # 1. Deterministic Python Checks (always authoritative)
+    violations = run_deterministic_checks(
+        spec_key, draft_dict, content_brief=state.get("content_brief")
+    )
+
+    # 2. LLM Rubric Scoring
+    critic_prompt = (
+        f"Placement: {spec.label} ({spec_key})\n"
+        f"Language: {state.get('language', 'auto')}\n"
+        f"Creator Instructions: {state.get('user_instructions') or 'None'}\n"
+        f"Deterministic Hard-Limit Violations ({len(violations)}): {json.dumps(violations, ensure_ascii=False)}\n\n"
+        f"Draft SEO Package:\n{json.dumps(draft_dict, ensure_ascii=False, indent=2)}\n\n"
+        f"ContentBrief Core Thesis: {(state.get('content_brief') or {}).get('core_thesis', '')}\n"
+        f"Research Fresh Facts: {(state.get('research_context') or {}).get('fresh_facts', [])}"
+    )
+
+    verdict, tel = invoke_structured_with_telemetry(
+        CriticVerdict,
+        [
+            SystemMessage(content=_build_critic_system_prompt(spec)),
+            HumanMessage(content=critic_prompt),
+        ],
+    )
+    timings["critic_ms"] = timings.get("critic_ms", 0) + int(tel.get("latency_ms", 0))
+
+    # Deterministic violations ALWAYS override LLM approval
+    passed = bool(verdict.passed) and len(violations) == 0
+    seo_score = int(verdict.seo_score)
+    if violations:
+        passed = False
+        seo_score = min(seo_score, 65)
+
+    feedback = list(violations) + [f for f in verdict.feedback if f not in violations]
+
+    combined_fallback = bool(prev_tel.get("fallback_triggered") or tel.get("fallback_triggered"))
+    merged_tel = {
+        "llm_provider": "groq_fallback" if combined_fallback else tel.get("llm_provider", "agnes"),
+        "llm_model": tel.get("llm_model", settings.AGNES_MODEL),
+        "fallback_triggered": combined_fallback,
+        "fallback_reason": prev_tel.get("fallback_reason") or tel.get("fallback_reason"),
+        "latency_ms": int(prev_tel.get("latency_ms", 0)) + int(tel.get("latency_ms", 0)),
+    }
+
+    return {
+        "deterministic_violations": violations,
+        "seo_score": seo_score,
+        "passed": passed,
+        "critic_strengths": verdict.strengths,
+        "critic_feedback": feedback,
+        "llm_telemetry": merged_tel,
+        "timings_ms": timings,
+    }
+
+
+def prepare_revision_node(state: SEOStrategyState) -> Dict[str, Any]:
+    next_rev = int(state.get("revision_count", 0)) + 1
+    logger.info(
+        "SEO draft for %s did not pass critic (score=%s, violations=%d); starting revision #%d.",
+        state.get("spec_key"),
+        state.get("seo_score"),
+        len(state.get("deterministic_violations") or []),
+        next_rev,
+    )
+    return {"revision_count": next_rev}
+
+
+def route_after_critic(
+    state: SEOStrategyState,
+) -> Literal["prepare_revision_node", "__end__"]:
+    if not state.get("passed", False) and int(state.get("revision_count", 0)) < MAX_REVISIONS:
+        return "prepare_revision_node"
+    return "__end__"
+
+
+def build_seo_strategy_subgraph():
+    """Compile the Spec-Driven SEO Strategist + Hybrid Critic Loop with checkpointer=None."""
+    builder = StateGraph(SEOStrategyState)
+    builder.add_node("strategist_node", strategist_node)
+    builder.add_node("critic_node", critic_node)
+    builder.add_node("prepare_revision_node", prepare_revision_node)
+
+    builder.add_edge(START, "strategist_node")
+    builder.add_edge("strategist_node", "critic_node")
+    builder.add_conditional_edges(
+        "critic_node",
+        route_after_critic,
+        {
+            "prepare_revision_node": "prepare_revision_node",
+            "__end__": END,
+        },
+    )
+    builder.add_edge("prepare_revision_node", "strategist_node")
+
+    return builder.compile(checkpointer=None)
+
+
+seo_strategy_graph = build_seo_strategy_subgraph()
+
+
+def run_seo_strategy_for_placement(
+    *,
+    post_id: str,
+    spec_key: str,
+    content_brief: Dict[str, Any],
+    research_context: Optional[Dict[str, Any]] = None,
+    user_instructions: Optional[str] = None,
+    language: str = "auto",
+) -> Dict[str, Any]:
+    """Run Strategist + Hybrid Critic Loop for a single platform placement."""
+    t0 = time.perf_counter()
+    initial_state: SEOStrategyState = {
+        "post_id": post_id,
+        "spec_key": spec_key,
+        "content_brief": content_brief,
+        "research_context": research_context or {},
+        "user_instructions": user_instructions,
+        "language": language,
+        "revision_count": 0,
+        "timings_ms": {},
+    }
+    final_state = seo_strategy_graph.invoke(initial_state)
+
+    timings = dict(final_state.get("timings_ms") or {})
+    timings["total_ms"] = int((time.perf_counter() - t0) * 1000)
+    final_state["timings_ms"] = timings
+    return dict(final_state)

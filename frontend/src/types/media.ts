@@ -219,3 +219,36 @@ export interface WebResearchResponse {
   planned_queries: string[];
   telemetry: WebResearchTelemetry;
 }
+
+export interface SEOTargetResult {
+  spec_key: string;
+  label: string;
+  seo_score: number;
+  passed: boolean;
+  revision_count: number;
+  deterministic_violations: string[];
+  critic_strengths: string[];
+  critic_feedback: string[];
+  generated_metadata: Record<string, unknown>;
+  editor_fields: {
+    title: string;
+    caption: string;
+    hashtags: string;
+  };
+  telemetry: {
+    llm_provider: string;
+    llm_model: string;
+    fallback_triggered: boolean;
+    timings_ms: {
+      strategist_ms?: number;
+      critic_ms?: number;
+      total_ms?: number;
+    };
+  };
+}
+
+export interface SEOGenerateResponse {
+  post_id: string;
+  targets: Record<string, SEOTargetResult>;
+  total_ms: number;
+}

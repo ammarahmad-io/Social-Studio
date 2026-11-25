@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import ingest, research, search, specs, storage, uploads
+from app.api import ingest, research, search, specs, storage, strategy, uploads
 from app.config import settings
 from app.db.session import init_db
 from app.services.storage import get_upload_root
@@ -44,6 +44,7 @@ app.include_router(search.router)
 app.include_router(uploads.router)
 app.include_router(ingest.router)
 app.include_router(research.router)
+app.include_router(strategy.router)
 
 
 @app.get("/health", tags=["Health"])

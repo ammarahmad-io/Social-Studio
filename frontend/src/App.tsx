@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ImageIngestPanel } from './components/ImageIngestPanel';
 import { ResearchPanel } from './components/ResearchPanel';
 import { SearchSettingsDrawer } from './components/SearchSettingsDrawer';
+import { SEOStrategyPanel } from './components/SEOStrategyPanel';
 import { StorageSettingsDrawer } from './components/StorageSettingsDrawer';
 import { UploadZone } from './components/UploadZone';
 import { VideoIngestPanel } from './components/VideoIngestPanel';
@@ -335,6 +336,9 @@ export function App() {
 
             {/* 3A. Stage 3A Web Research Evaluation Panel */}
             <ResearchPanel />
+
+            {/* 3B. Stage 3B Spec-Driven SEO Strategist & Critic Panel */}
+            <SEOStrategyPanel />
 
             {/* 3. Per-Platform Tabbed Output & SEO Editor */}
             <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/60 p-6">

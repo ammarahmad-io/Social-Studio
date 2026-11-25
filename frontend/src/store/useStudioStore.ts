@@ -43,6 +43,7 @@ interface StudioState {
   removeCompetitorRef: (url: string) => void;
   setActivePlacementTab: (specKey: string) => void;
   updatePlatformDraft: (specKey: string, patch: Partial<PlatformDraft>) => void;
+  applyGeneratedDrafts: (draftsBySpec: Record<string, PlatformDraft>) => void;
   togglePlacement: (specKey: string) => void;
   fetchSpecs: () => Promise<void>;
 
@@ -123,6 +124,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         ...get().platformDrafts,
         [specKey]: { ...existing, ...patch },
       },
+    });
+  },
+
+  applyGeneratedDrafts: (draftsBySpec) => {
+    const merged = { ...get().platformDrafts, ...draftsBySpec };
+    const firstKey = Object.keys(draftsBySpec)[0];
+    set({
+      platformDrafts: merged,
+      activePlacementTab: firstKey || get().activePlacementTab,
     });
   },
 

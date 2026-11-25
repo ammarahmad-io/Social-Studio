@@ -183,7 +183,7 @@ class ResearchContext(BaseModel):
     )
     platform_best_practices: List[str] = Field(
         default_factory=list,
-        description="Specific approaches suited to the selected target placements",
+        description="Post-upload packaging, copywriting, metadata, and discoverability tactics only (no filming/editing advice)",
     )
     competitor_takeaways: List[str] = Field(
         default_factory=list,

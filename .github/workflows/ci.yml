@@ -88,6 +88,7 @@ jobs:
           else:
               print('SECRET_DATABASE_URL not set yet — skipped live Neon connection check.')
           "
+          uv run pytest -v
 
   frontend-ci:
     name: Frontend (React 19 + TypeScript + Vite)

@@ -69,3 +69,51 @@ export interface MediaAssetItem {
   fallback_used: boolean;
   fallback_reason: string | null;
 }
+
+export interface ChapterBeat {
+  timestamp: string;
+  start_sec: number;
+  title: string;
+  summary: string;
+}
+
+export interface ContentBrief {
+  core_thesis: string;
+  niche_category: string;
+  target_audience: string;
+  tone: string;
+  detected_hooks: string[];
+  key_points: string[];
+  chapters: ChapterBeat[];
+  transcript_text: string;
+  candidate_keywords: string[];
+  duration_sec?: number | null;
+  aspect_ratio?: string | null;
+}
+
+export interface VideoIngestTelemetry {
+  asr_model_used: string;
+  retry_count: number;
+  audio_size_bytes: number;
+  chunk_count: number;
+  llm_provider: 'agnes' | 'groq_fallback' | 'none' | string;
+  llm_model: string;
+  fallback_triggered: boolean;
+  fallback_reason: string | null;
+  timings_ms: {
+    extract_audio_ms?: number;
+    transcribe_ms?: number;
+    analyze_ms?: number;
+    total_ms?: number;
+  };
+}
+
+export interface VideoIngestResponse {
+  post_id: string;
+  asset_id: string;
+  verdict: 'good' | 'bad_transcript' | 'no_speech';
+  verdict_reason: string;
+  user_action_required: string | null;
+  content_brief: ContentBrief | null;
+  telemetry: VideoIngestTelemetry;
+}

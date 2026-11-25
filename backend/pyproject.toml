@@ -14,4 +14,19 @@ dependencies = [
     "pillow>=11.0.0",
     "python-multipart>=0.0.12",
     "cryptography>=50.0.2",
+    "langchain-core>=1.8.4",
+    "langchain-openai>=1.8.5",
+    "langchain-groq>=1.2.1",
+    "groq>=1.7.0",
+    "langgraph>=1.2.24",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+

@@ -41,6 +41,23 @@ class Settings(BaseSettings):
     R2_BUCKET_NAME: str | None = None
     R2_PUBLIC_BASE_URL: str | None = None
 
+    # Stage 2: Agnes AI (Primary Structured LLM) & Groq (Whisper ASR + Text Fallback)
+    AGNES_API_KEY: str | None = None
+    AGNES_BASE_URL: str = "https://apihub.agnes-ai.com/v1"
+    AGNES_MODEL: str = "agnes-3.0-flash"
+    AGNES_RPM_LIMIT: int = 15
+
+    GROQ_API_KEY: str | None = None
+    GROQ_FALLBACK_TEXT_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_WHISPER_PRIMARY_MODEL: str = "whisper-large-v3-turbo"
+    GROQ_WHISPER_ACCURATE_MODEL: str = "whisper-large-v3"
+    GROQ_WHISPER_RPM_LIMIT: int = 15
+
+    # Optional LangSmith observability
+    LANGSMITH_TRACING: bool = False
+    LANGSMITH_API_KEY: str | None = None
+    LANGSMITH_PROJECT: str = "social-studio"
+
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",
         env_file_encoding="utf-8",
@@ -57,7 +74,7 @@ class Settings(BaseSettings):
                 return "postgresql+psycopg://" + value[len(prefix):]
         return value
 
-    @field_validator("BACKEND_PUBLIC_URL")
+    @field_validator("BACKEND_PUBLIC_URL", "AGNES_BASE_URL")
     @classmethod
     def _strip_trailing_slash(cls, value: str) -> str:
         return value.rstrip("/")
@@ -69,6 +86,9 @@ class Settings(BaseSettings):
         "R2_SECRET_ACCESS_KEY",
         "R2_BUCKET_NAME",
         "R2_PUBLIC_BASE_URL",
+        "AGNES_API_KEY",
+        "GROQ_API_KEY",
+        "LANGSMITH_API_KEY",
         mode="before",
     )
     @classmethod

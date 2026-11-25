@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { StorageSettingsDrawer } from './components/StorageSettingsDrawer';
 import { UploadZone } from './components/UploadZone';
+import { VideoIngestPanel } from './components/VideoIngestPanel';
 import { useStudioStore, type ContentLanguage } from './store/useStudioStore';
 import type { PlatformPlacementSpec, PostType } from './types/specs';
 
@@ -182,6 +183,9 @@ export function App() {
 
             {/* 1. Media Upload & Preflight */}
             <UploadZone />
+
+            {/* 1B. Stage 2 Video Ingestion & Quality Gate Evaluation Panel */}
+            <VideoIngestPanel />
 
             {/* 2. Your Thoughts / Instructions for AI + Language + Competitor Refs */}
             <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/60 p-6">

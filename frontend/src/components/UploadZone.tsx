@@ -63,7 +63,13 @@ function AssetCard({
       </p>
       {report?.converted && (
         <p className="text-xs text-indigo-300">
-          Auto-converted {report.converted.original_mime_type} → JPEG for platform compatibility.
+          Auto-optimized ({report.converted.reasons?.join(', ') || `${report.converted.original_mime_type} → JPEG`}
+          {report.converted.original_dimensions &&
+          report.converted.new_dimensions &&
+          report.converted.original_dimensions !== report.converted.new_dimensions
+            ? `, ${report.converted.original_dimensions} → ${report.converted.new_dimensions}`
+            : ''}
+          ) for platform compatibility.
         </p>
       )}
       {report?.error ? (

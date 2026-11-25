@@ -287,3 +287,35 @@ def test_image_graph_unreadable_verdict(
 
     assert final_state["verdict"] == "unreadable"
     assert final_state["content_brief"] is None
+
+
+# --------------------------------------------------------------------------- #
+# 6. Preflight Auto-Upscales Small Image (365x547 -> >=400x400) for LinkedIn
+# --------------------------------------------------------------------------- #
+def test_preflight_auto_optimizes_small_image_for_linkedin(tmp_path: Path) -> None:
+    from app.db.models import StorageSetting
+    from app.services import storage as st
+    from app.services.preflight import run_preflight
+
+    key = "uploads/test-small-linkedin.jpg"
+    local_file = st.get_local_path(key)
+    _create_synthetic_image(local_file, size=(365, 547), mode="RGB", color=(30, 80, 160))
+
+    cfg = StorageSetting(preferred_provider="local", auto_fallback_to_local=True)
+    try:
+        report = run_preflight(
+            source=str(local_file),
+            mime_type="image/jpeg",
+            file_size_bytes=local_file.stat().st_size,
+            target_specs=["linkedin_post"],
+            storage_cfg=cfg,
+            storage_provider="local",
+            object_key=key,
+        )
+        assert report["converted"] is not None
+        assert report["metadata"]["width"] >= 400
+        assert report["metadata"]["height"] >= 400
+        assert report["placements"]["linkedin_post"]["passed"] is True
+    finally:
+        local_file.unlink(missing_ok=True)
+

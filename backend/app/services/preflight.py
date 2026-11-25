@@ -213,8 +213,61 @@ def evaluate_placements(meta: Dict[str, Any], spec_keys: List[str]) -> Dict[str,
 
 
 # --------------------------------------------------------------------------- #
-# JPEG auto-conversion
+# Automatic image optimization (JPEG conversion, proportional resize, compression)
 # --------------------------------------------------------------------------- #
+def _image_optimization_targets(
+    meta: Dict[str, Any], spec_keys: List[str]
+) -> Optional[Dict[str, Any]]:
+    """Compute whether an image needs format conversion, resizing, or compression."""
+    if meta.get("media_type") != "image":
+        return None
+
+    constraints = [
+        PLATFORM_SPECS_REGISTRY[k].image
+        for k in spec_keys
+        if PLATFORM_SPECS_REGISTRY[k].image is not None
+    ]
+    if not constraints:
+        return None
+
+    need_jpeg = needs_jpeg_conversion(meta, spec_keys)
+    req_min_w = max(c.min_width for c in constraints)
+    req_min_h = max(c.min_height for c in constraints)
+    req_max_w = min(c.max_width for c in constraints)
+    req_max_h = min(c.max_height for c in constraints)
+    req_max_bytes = min(c.max_file_size_mb for c in constraints) * 1024 * 1024
+
+    width = int(meta.get("width") or 0)
+    height = int(meta.get("height") or 0)
+    size_bytes = int(meta.get("file_size_bytes") or 0)
+
+    need_upscale = width > 0 and height > 0 and (width < req_min_w or height < req_min_h)
+    need_downscale = width > req_max_w or height > req_max_h
+    need_compress = size_bytes > req_max_bytes
+
+    if not (need_jpeg or need_upscale or need_downscale or need_compress):
+        return None
+
+    reasons: List[str] = []
+    if need_jpeg:
+        reasons.append("JPEG format")
+    if need_upscale:
+        reasons.append(f"upscaled to >= {req_min_w}x{req_min_h}")
+    if need_downscale:
+        reasons.append(f"downscaled to <= {req_max_w}x{req_max_h}")
+    if need_compress:
+        reasons.append(f"compressed under {req_max_bytes // (1024 * 1024)}MB")
+
+    return {
+        "req_min_w": req_min_w,
+        "req_min_h": req_min_h,
+        "req_max_w": req_max_w,
+        "req_max_h": req_max_h,
+        "req_max_bytes": req_max_bytes,
+        "reasons": reasons,
+    }
+
+
 def needs_jpeg_conversion(meta: Dict[str, Any], spec_keys: List[str]) -> bool:
     if meta.get("media_type") != "image" or meta.get("mime_type") == "image/jpeg":
         return False
@@ -230,7 +283,15 @@ def needs_jpeg_conversion(meta: Dict[str, Any], spec_keys: List[str]) -> bool:
     return False
 
 
-def convert_to_jpeg(source: str) -> Tuple[bytes, int, int]:
+def optimize_image_to_jpeg(
+    source: str,
+    req_min_w: int,
+    req_min_h: int,
+    req_max_w: int,
+    req_max_h: int,
+    req_max_bytes: int,
+) -> Tuple[bytes, int, int]:
+    """Normalize image to RGB JPEG, proportionally resizing and compressing to satisfy limits."""
     with open_image_from_source(source) as original:
         img = ImageOps.exif_transpose(original) or original
         if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
@@ -239,9 +300,34 @@ def convert_to_jpeg(source: str) -> Tuple[bytes, int, int]:
             rgb.paste(rgba, mask=rgba.getchannel("A"))
         else:
             rgb = img.convert("RGB")
-        buffer = io.BytesIO()
-        rgb.save(buffer, format="JPEG", quality=JPEG_QUALITY, optimize=True)
-        return buffer.getvalue(), rgb.width, rgb.height
+
+        w, h = rgb.size
+        if w > 0 and h > 0:
+            # Proportionally upscale if below minimum required dimensions
+            if w < req_min_w or h < req_min_h:
+                scale = max(req_min_w / w, req_min_h / h)
+                new_w = max(req_min_w, int(round(w * scale)))
+                new_h = max(req_min_h, int(round(h * scale)))
+                rgb = rgb.resize((new_w, new_h), Image.Resampling.LANCZOS)
+                w, h = rgb.size
+
+            # Proportionally downscale if above maximum allowed dimensions
+            if w > req_max_w or h > req_max_h:
+                rgb.thumbnail((req_max_w, req_max_h), Image.Resampling.LANCZOS)
+
+        data = b""
+        for quality in (JPEG_QUALITY, 84, 74, 62):
+            buffer = io.BytesIO()
+            rgb.save(buffer, format="JPEG", quality=quality, optimize=True)
+            data = buffer.getvalue()
+            if len(data) <= req_max_bytes:
+                break
+
+        return data, rgb.width, rgb.height
+
+
+def convert_to_jpeg(source: str) -> Tuple[bytes, int, int]:
+    return optimize_image_to_jpeg(source, 1, 1, 100000, 100000, 100 * 1024 * 1024)
 
 
 # --------------------------------------------------------------------------- #
@@ -256,7 +342,7 @@ def run_preflight(
     storage_provider: Optional[str] = None,
     object_key: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Inspect media at `source`, optionally auto-convert to JPEG, and validate against placements."""
+    """Inspect media at `source`, auto-optimize images for selected placements, and validate."""
     spec_keys = [k for k in (target_specs or list(PLATFORM_SPECS_REGISTRY)) if k in PLATFORM_SPECS_REGISTRY]
 
     if mime_type.startswith("video/"):
@@ -284,24 +370,37 @@ def run_preflight(
         raise PreflightError(f"Could not read media source: {exc}") from exc
 
     converted: Optional[Dict[str, Any]] = None
+    opt_targets = _image_optimization_targets(meta, spec_keys)
     if (
         storage_cfg is not None
         and storage_provider
         and object_key
-        and needs_jpeg_conversion(meta, spec_keys)
+        and opt_targets is not None
     ):
+        orig_w, orig_h = meta.get("width"), meta.get("height")
+        orig_mime = meta.get("mime_type")
         try:
-            data, width, height = convert_to_jpeg(source)
+            data, width, height = optimize_image_to_jpeg(
+                source,
+                req_min_w=opt_targets["req_min_w"],
+                req_min_h=opt_targets["req_min_h"],
+                req_max_w=opt_targets["req_max_w"],
+                req_max_h=opt_targets["req_max_h"],
+                req_max_bytes=opt_targets["req_max_bytes"],
+            )
             new_key = str(PurePosixPath(object_key).with_suffix(".jpg"))
             save_derived_bytes(storage_cfg, storage_provider, new_key, data, "image/jpeg")
         except (StorageUnavailableError, OSError, ValueError, urllib.error.URLError) as exc:
-            raise PreflightError(f"JPEG auto-conversion failed: {exc}") from exc
+            raise PreflightError(f"Image auto-optimization failed: {exc}") from exc
         converted = {
             "object_key": new_key,
             "mime_type": "image/jpeg",
             "file_size_bytes": len(data),
             "original_object_key": object_key,
-            "original_mime_type": meta.get("mime_type"),
+            "original_mime_type": orig_mime,
+            "original_dimensions": f"{orig_w}x{orig_h}" if orig_w and orig_h else None,
+            "new_dimensions": f"{width}x{height}",
+            "reasons": opt_targets["reasons"],
         }
         meta = {**meta, "mime_type": "image/jpeg", "width": width, "height": height, "file_size_bytes": len(data)}
 

@@ -46,6 +46,9 @@ export interface PreflightReport {
     file_size_bytes: number;
     original_object_key: string;
     original_mime_type: string;
+    original_dimensions?: string | null;
+    new_dimensions?: string | null;
+    reasons?: string[];
   } | null;
   all_passed?: boolean;
   error?: string;

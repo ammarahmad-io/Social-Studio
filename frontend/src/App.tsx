@@ -184,9 +184,6 @@ export function App() {
             {/* 1. Media Upload & Preflight */}
             <UploadZone />
 
-            {/* 1B. Stage 2 Video Ingestion & Quality Gate Evaluation Panel */}
-            <VideoIngestPanel />
-
             {/* 2. Your Thoughts / Instructions for AI + Language + Competitor Refs */}
             <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/60 p-6">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -298,6 +295,9 @@ export function App() {
               </div>
             </section>
 
+            {/* 3. Stage 2 Video Ingestion & Quality Gate Evaluation Panel */}
+            <VideoIngestPanel />
+
             {/* 3. Per-Platform Tabbed Output & SEO Editor */}
             <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/60 p-6">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -375,12 +375,12 @@ export function App() {
                             </label>
                             <span
                               className={
-                                currentDraft.title.length > 100
+                                currentDraft.title.length > (currentSpec.max_title_length ?? 100)
                                   ? 'font-semibold text-rose-400'
                                   : 'text-slate-400'
                               }
                             >
-                              {currentDraft.title.length}/100
+                              {currentDraft.title.length}/{currentSpec.max_title_length ?? 100}
                             </span>
                           </div>
                           <input
@@ -398,7 +398,7 @@ export function App() {
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-xs">
                           <label className="font-medium text-slate-300">
-                            {currentTabKey === 'youtube_long'
+                            {isYouTubeTab
                               ? 'YouTube Description'
                               : `${currentSpec.label} Caption`}
                           </label>

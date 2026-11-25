@@ -25,6 +25,7 @@ export interface PlatformPlacementSpec {
   placement: string;
   label: string;
   supported_post_types: PostType[];
+  max_title_length?: number | null;
   max_caption_length: number;
   max_hashtags: number;
   max_media_items: number;

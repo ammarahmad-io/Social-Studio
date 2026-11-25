@@ -35,6 +35,7 @@ Evaluate the transcript and return a structured VideoGateOutput:
 1. verdict = "good":
    - Choose this whenever the video's topic, message, and main points are understandable.
    - Hinglish / Urdu-English transcripts may mix Roman Hindi/Urdu and English or contain minor phonetic quirks — as long as the creator's message is clear, mark verdict="good" and populate the complete `content_brief`.
+   - Silently correct obvious speech-to-text homophones when the surrounding context makes the brand, tool, or technical term unmistakable (e.g., "cloud desktop app" -> "Claude desktop app").
    - In `content_brief`:
      * `core_thesis`: 2-3 clear sentences summarizing what the video is about.
      * `detected_hooks`: opening spoken hook(s) and key retention hooks.

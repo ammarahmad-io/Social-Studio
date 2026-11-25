@@ -287,7 +287,7 @@ export function VideoIngestPanel() {
                         key={idx}
                         className="rounded-md border border-slate-800 bg-slate-900 px-2 py-0.5 text-xs text-slate-200"
                       >
-                        #{kw}
+                        {kw.replace(/^#+/, '').trim()}
                       </span>
                     ))}
                   </div>

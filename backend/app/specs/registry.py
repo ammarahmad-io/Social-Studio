@@ -30,6 +30,7 @@ class PlatformPlacementSpec(BaseModel):
     placement: str
     label: str
     supported_post_types: List[PostType]
+    max_title_length: Optional[int] = None
     max_caption_length: int
     max_hashtags: int
     max_media_items: int
@@ -46,6 +47,7 @@ PLATFORM_SPECS_REGISTRY: Dict[str, PlatformPlacementSpec] = {
         placement="video",
         label="YouTube Video (Long-form)",
         supported_post_types=["long_video"],
+        max_title_length=100,
         max_caption_length=5000,
         max_hashtags=15,
         max_media_items=1,
@@ -68,7 +70,8 @@ PLATFORM_SPECS_REGISTRY: Dict[str, PlatformPlacementSpec] = {
         placement="shorts",
         label="YouTube Shorts",
         supported_post_types=["short_video"],
-        max_caption_length=100,
+        max_title_length=100,
+        max_caption_length=5000,
         max_hashtags=15,
         max_media_items=1,
         supports_carousel=False,

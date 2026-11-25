@@ -268,3 +268,28 @@ def save_derived_bytes(
     except (BotoCoreError, ClientError) as exc:
         raise StorageUnavailableError(f"Could not save derived file to R2: {exc}") from exc
     return object_key
+
+
+def delete_stored_object(asset: MediaAsset, storage_cfg: StorageSetting) -> None:
+    """Remove an asset's file(s) from Local Host or Cloudflare R2 (best-effort)."""
+    keys = {asset.object_key}
+    if isinstance(asset.preflight_report, dict):
+        converted = asset.preflight_report.get("converted")
+        if isinstance(converted, dict) and converted.get("original_object_key"):
+            keys.add(str(converted["original_object_key"]))
+
+    if asset.storage_provider == "local":
+        for key in keys:
+            try:
+                get_local_path(key).unlink(missing_ok=True)
+            except (OSError, ValueError) as exc:
+                logger.warning("Could not delete local file %s: %s", key, exc)
+        return
+
+    try:
+        client, bucket = _r2_client_for(storage_cfg)
+        for key in keys:
+            client.delete_object(Bucket=bucket, Key=key)
+    except (StorageUnavailableError, BotoCoreError, ClientError) as exc:
+        logger.warning("Could not delete R2 object(s) for asset %s: %s", asset.id, exc)
+

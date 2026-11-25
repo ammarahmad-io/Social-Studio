@@ -18,7 +18,13 @@ function ProviderBadge({ provider }: { provider: MediaAssetItem['storage_provide
   );
 }
 
-function AssetCard({ asset }: { asset: MediaAssetItem }) {
+function AssetCard({
+  asset,
+  onDelete,
+}: {
+  asset: MediaAssetItem;
+  onDelete: (assetId: string) => void;
+}) {
   const report = asset.preflight_report;
   const placements = Object.entries(report?.placements ?? {});
   const pageCount =
@@ -37,6 +43,15 @@ function AssetCard({ asset }: { asset: MediaAssetItem }) {
             </span>
           )}
           <ProviderBadge provider={asset.storage_provider} />
+          <button
+            type="button"
+            onClick={() => onDelete(asset.asset_id)}
+            title="Delete uploaded file"
+            className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-2 py-0.5 text-xs text-slate-400 transition hover:border-rose-500/50 hover:bg-rose-500/10 hover:text-rose-300"
+          >
+            <span aria-hidden>✕</span>
+            <span>Delete</span>
+          </button>
         </div>
       </div>
       <p className="text-xs text-slate-400">
@@ -82,7 +97,15 @@ function AssetCard({ asset }: { asset: MediaAssetItem }) {
 }
 
 export function UploadZone() {
-  const { selectedPlacements, uploading, uploadProgress, uploadedAssets, storageSettings } = useStudioStore();
+  const {
+    selectedPlacements,
+    uploading,
+    uploadProgress,
+    uploadedAssets,
+    storageSettings,
+    removeUploadedAsset,
+    clearUploadedAssets,
+  } = useStudioStore();
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -155,11 +178,29 @@ export function UploadZone() {
       {error && <p className="text-sm text-rose-400">{error}</p>}
 
       {uploadedAssets.length > 0 && (
-        <ul className="space-y-3">
-          {uploadedAssets.map((asset) => (
-            <AssetCard key={asset.asset_id} asset={asset} />
-          ))}
-        </ul>
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>Uploaded Media ({uploadedAssets.length})</span>
+            {uploadedAssets.length > 1 && (
+              <button
+                type="button"
+                onClick={() => void clearUploadedAssets()}
+                className="text-rose-400 hover:text-rose-300"
+              >
+                Delete all
+              </button>
+            )}
+          </div>
+          <ul className="space-y-3">
+            {uploadedAssets.map((asset) => (
+              <AssetCard
+                key={asset.asset_id}
+                asset={asset}
+                onDelete={(id) => void removeUploadedAsset(id)}
+              />
+            ))}
+          </ul>
+        </div>
       )}
     </section>
   );

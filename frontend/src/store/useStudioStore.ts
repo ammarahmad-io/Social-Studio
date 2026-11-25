@@ -58,7 +58,8 @@ interface StudioState {
   setUploading: (uploading: boolean) => void;
   setUploadProgress: (progress: number) => void;
   addUploadedAsset: (asset: MediaAssetItem) => void;
-  removeUploadedAsset: (assetId: string) => void;
+  removeUploadedAsset: (assetId: string) => Promise<void>;
+  clearUploadedAssets: () => Promise<void>;
 }
 
 const errorMessage = (err: unknown, fallback: string) =>
@@ -193,6 +194,19 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       postType: nextPostType,
     });
   },
-  removeUploadedAsset: (assetId) =>
-    set({ uploadedAssets: get().uploadedAssets.filter((a) => a.asset_id !== assetId) }),
+  removeUploadedAsset: async (assetId) => {
+    set({ uploadedAssets: get().uploadedAssets.filter((a) => a.asset_id !== assetId) });
+    try {
+      await apiFetch(`/api/uploads/${assetId}`, { method: 'DELETE' });
+    } catch {
+      /* ignore if already deleted on server */
+    }
+  },
+  clearUploadedAssets: async () => {
+    const assets = get().uploadedAssets;
+    set({ uploadedAssets: [] });
+    await Promise.allSettled(
+      assets.map((a) => apiFetch(`/api/uploads/${a.asset_id}`, { method: 'DELETE' })),
+    );
+  },
 }));

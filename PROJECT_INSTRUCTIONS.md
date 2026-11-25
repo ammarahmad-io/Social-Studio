@@ -177,4 +177,4 @@
 - Always read `backend/app/specs/registry.py` and `backend/app/db/models.py` before adding routes, graph nodes, or UI forms.
 - Keep all business logic modular: API routes stay thin; heavy lifting lives in `services/`, `graphs/`, and `publishers/`.
 - Never add new hardcoded platform limits in frontend components or prompts—read them from `PlatformSpec`.
-- After every stage change, run backend syntax/import verification and `npm run build` in `frontend/` before reporting completion.
+- After every task or stage change, run backend syntax/import/unit verification and `npm run build` in `frontend/`, then commit and push the verified changes to GitHub (`origin main`).

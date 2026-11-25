@@ -13,6 +13,7 @@ from app.services.preflight import PreflightError, run_preflight
 from app.services.storage import (
     StorageUnavailableError,
     create_upload_target,
+    delete_stored_object,
     generate_safe_object_key,
     get_active_storage_config,
     get_local_path,
@@ -290,6 +291,17 @@ def confirm_upload(payload: ConfirmUploadRequest, db: Session = Depends(get_db))
     db.commit()
 
     return {"status": "confirmed", "asset": _serialize_asset(asset), "preflight": report}
+
+
+@router.delete("/{asset_id}")
+def delete_upload(asset_id: uuid.UUID, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """DELETE /api/uploads/{asset_id} - Delete the stored file (Local or R2) and database row."""
+    asset = _get_asset(db, asset_id)
+    storage_cfg = get_active_storage_config(db)
+    delete_stored_object(asset, storage_cfg)
+    db.delete(asset)
+    db.commit()
+    return {"ok": True, "asset_id": str(asset_id)}
 
 
 # Re-exported for convenience in logs / debugging

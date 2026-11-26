@@ -42,7 +42,10 @@
   --shadow-glow: 0 10px 30px -8px rgb(124 92 255 / 0.55);
 
   --animate-float: float 7s ease-in-out infinite;
-  --animate-fade-up: fade-up 0.35s ease-out both;
+  /* fill-mode "backwards" (not "both"): a transform left on the page wrapper after the
+     animation would turn it into the containing block for position:fixed children
+     (dialogs, drawers, the Approval action bar) and pin them to the page, not the window. */
+  --animate-fade-up: fade-up 0.35s ease-out backwards;
   --animate-progress: progress 1.1s ease-in-out infinite;
   --animate-shimmer: shimmer 1.4s ease-in-out infinite;
 

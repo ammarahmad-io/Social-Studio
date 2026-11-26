@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pathToView, viewToPath } from '../../lib/routes';
 import { resetStore } from '../../test/fixtures';
+import { useStudioStore } from '../../store/useStudioStore';
 import type { RecentPipelinePost } from '../../types/media';
 import { JobsPage, jobMatchesFilter } from '../../pages/JobsPage';
 import { ApprovalStudio } from '../approval/ApprovalStudio';
@@ -92,5 +93,62 @@ describe('loaders', () => {
     resetStore({ restoringPostId: 'post-1' });
     render(<ApprovalStudio onOpenAccounts={vi.fn()} onNotify={vi.fn()} />);
     expect(screen.getByRole('status', { name: /opening job/i })).toBeTruthy();
+  });
+});
+
+describe('deleting a job', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('asks for confirmation, then deletes and reports it', async () => {
+    const deletePost = vi.fn().mockResolvedValue(null);
+    resetStore({ recentPosts: [makePost()], deletePost, fetchRecentPosts: vi.fn().mockResolvedValue(undefined) });
+    render(<JobsPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: /delete job: i tested 5 budget earbuds/i }));
+    expect(screen.getByRole('alertdialog', { name: /delete this job/i })).toBeTruthy();
+    expect(deletePost).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /^delete job$/i }));
+    await vi.waitFor(() => expect(deletePost).toHaveBeenCalledWith('post-1'));
+    await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(screen.getByText(/deleted “i tested 5 budget earbuds”/i)).toBeTruthy();
+  });
+
+  it('keeps the dialog open and shows the error if delete fails', async () => {
+    const deletePost = vi.fn().mockResolvedValue('Post not found.');
+    resetStore({ recentPosts: [makePost()], deletePost, fetchRecentPosts: vi.fn().mockResolvedValue(undefined) });
+    render(<JobsPage />);
+    fireEvent.click(screen.getByRole('button', { name: /delete job: /i }));
+    fireEvent.click(screen.getByRole('button', { name: /^delete job$/i }));
+    await vi.waitFor(() => expect(screen.getByText('Post not found.')).toBeTruthy());
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+  });
+
+  it('"Only free up storage" explains when there is nothing to free, on the row itself', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ deleted_assets: 0, freed_bytes: 0 }), { status: 200 }),
+    );
+    resetStore({ recentPosts: [makePost()], fetchRecentPosts: vi.fn().mockResolvedValue(undefined) });
+    render(<JobsPage />);
+    fireEvent.click(screen.getByRole('button', { name: /delete job: /i }));
+    fireEvent.click(screen.getByRole('button', { name: /only free up storage/i }));
+    await vi.waitFor(() => expect(screen.getByText(/nothing to free/i)).toBeTruthy());
+  });
+
+  it('store.deletePost removes the job and clears it if it was open', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    resetStore({
+      recentPosts: [makePost(), makePost({ id: 'post-2' })],
+      activePostId: 'post-1',
+      pipelineStatus: 'awaiting_approval',
+      fetchRecentPosts: vi.fn().mockResolvedValue(undefined),
+    });
+    const err = await useStudioStore.getState().deletePost('post-1');
+    const st = useStudioStore.getState();
+    expect(err).toBeNull();
+    expect(st.recentPosts.map((p) => p.id)).toEqual(['post-2']);
+    expect(st.activePostId).toBeNull();
+    expect(st.pipelineStatus).toBe('idle');
+    expect(vi.mocked(globalThis.fetch).mock.calls[0][0]).toMatch(/\/api\/pipeline\/post-1$/);
   });
 });

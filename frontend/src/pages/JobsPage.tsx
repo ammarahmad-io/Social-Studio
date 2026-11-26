@@ -1,10 +1,12 @@
-import { ArrowRight, Film, HardDriveDownload, Images, LoaderCircle, MonitorPlay, PenSquare, RefreshCw } from 'lucide-react';
+import { ArrowRight, Film, HardDrive, Images, LoaderCircle, MonitorPlay, PenSquare, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { describeJobStatus, LIGHT_TONE_CLASSES, timeAgo } from '../lib/jobStatus';
 import { POST_TYPE_LABELS } from '../lib/platformMeta';
 import { useStudioStore } from '../store/useStudioStore';
+import type { RecentPipelinePost } from '../types/media';
 import type { PostType } from '../types/specs';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { PageHeader } from '../components/ui/PageHeader';
 import { SkeletonRows } from '../components/ui/Skeleton';
 
@@ -50,10 +52,14 @@ export function JobsPage() {
     restorePipelinePost,
     setRestoredMediaAssets,
     setWorkspaceView,
+    deletePost,
   } = useStudioStore();
 
   const [filter, setFilter] = useState<Filter>('all');
-  const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
+  const [busyPostId, setBusyPostId] = useState<string | null>(null);
+  const [confirmPost, setConfirmPost] = useState<RecentPipelinePost | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [rowNotice, setRowNotice] = useState<{ postId: string; text: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -73,23 +79,43 @@ export function JobsPage() {
     return c;
   }, [recentPosts]);
 
-  const handleFreeMedia = async (postId: string) => {
-    setDeletingPostId(postId);
-    setNotice(null);
+  const handleDelete = async () => {
+    if (!confirmPost) return;
+    const target = confirmPost;
+    setBusyPostId(target.id);
+    setDeleteError(null);
+    const err = await deletePost(target.id);
+    setBusyPostId(null);
+    if (err) {
+      setDeleteError(err);
+      return;
+    }
+    setConfirmPost(null);
+    setNotice(`Deleted “${target.preview_title}”.`);
+  };
+
+  const handleFreeMedia = async () => {
+    if (!confirmPost) return;
+    const target = confirmPost;
+    setConfirmPost(null);
+    setBusyPostId(target.id);
+    setRowNotice(null);
     try {
-      const res = await apiFetch<{ deleted_assets: number; freed_bytes: number }>(`/api/pipeline/${postId}/media`, {
+      const res = await apiFetch<{ deleted_assets: number; freed_bytes: number }>(`/api/pipeline/${target.id}/media`, {
         method: 'DELETE',
       });
-      setNotice(
-        res.deleted_assets > 0
-          ? `Removed ${res.deleted_assets} media file(s), ${formatBytes(res.freed_bytes)} freed. The SEO copy is kept.`
-          : 'This job has no stored media files left.',
-      );
-      if (postId === activePostId) setRestoredMediaAssets([]);
+      setRowNotice({
+        postId: target.id,
+        text:
+          res.deleted_assets > 0
+            ? `Freed ${formatBytes(res.freed_bytes)} (${res.deleted_assets} file${res.deleted_assets > 1 ? 's' : ''}). The job and its copy are kept.`
+            : 'Nothing to free: this job has no stored video or image files left.',
+      });
+      if (target.id === activePostId) setRestoredMediaAssets([]);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Failed to delete job media.');
+      setRowNotice({ postId: target.id, text: err instanceof Error ? err.message : 'Failed to free storage.' });
     } finally {
-      setDeletingPostId(null);
+      setBusyPostId(null);
     }
   };
 
@@ -205,16 +231,19 @@ export function JobsPage() {
                       <span className={`chip ${LIGHT_TONE_CLASSES[info.tone]}`}>{info.label}</span>
                       <button
                         type="button"
-                        onClick={() => void handleFreeMedia(post.id)}
-                        disabled={deletingPostId === post.id || isRestoring}
-                        title="Delete this job's stored video/image files (keeps the SEO copy)"
-                        aria-label="Free up media storage for this job"
+                        onClick={() => {
+                          setDeleteError(null);
+                          setConfirmPost(post);
+                        }}
+                        disabled={isRestoring || busyPostId === post.id}
+                        title="Delete job"
+                        aria-label={`Delete job: ${post.preview_title}`}
                         className="rounded-xl p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-500 disabled:opacity-40"
                       >
-                        {deletingPostId === post.id ? (
+                        {busyPostId === post.id ? (
                           <LoaderCircle size={16} className="animate-spin" />
                         ) : (
-                          <HardDriveDownload size={16} />
+                          <Trash2 size={16} />
                         )}
                       </button>
                       <button
@@ -235,12 +264,43 @@ export function JobsPage() {
                       </button>
                     </div>
                   </div>
+                  {rowNotice?.postId === post.id && (
+                    <p className="mx-3 mb-2 mt-0.5 rounded-xl bg-emerald-50 px-3 py-2 text-xs text-emerald-800" role="status">
+                      {rowNotice.text}
+                    </p>
+                  )}
                 </li>
               );
             })}
           </ul>
         )}
       </section>
+
+      <ConfirmDialog
+        open={confirmPost !== null}
+        title="Delete this job?"
+        confirmLabel="Delete job"
+        busy={busyPostId !== null && busyPostId === confirmPost?.id}
+        error={deleteError}
+        onConfirm={() => void handleDelete()}
+        onCancel={() => setConfirmPost(null)}
+        secondary={
+          <button
+            type="button"
+            onClick={() => void handleFreeMedia()}
+            disabled={busyPostId !== null}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:text-indigo-700 disabled:opacity-50"
+          >
+            <HardDrive size={13} /> Only free up storage
+          </button>
+        }
+      >
+        <p>
+          <span className="font-semibold text-ink">“{confirmPost?.preview_title}”</span> will be removed with its generated
+          copy and uploaded media. This can't be undone.
+        </p>
+        <p className="mt-2 text-xs">To keep the job and copy, choose “Only free up storage” to delete just the video/image files.</p>
+      </ConfirmDialog>
     </div>
   );
 }

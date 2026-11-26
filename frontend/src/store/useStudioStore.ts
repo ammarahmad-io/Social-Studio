@@ -215,6 +215,8 @@ interface StudioState {
   setRestoredMediaAssets: (assets: PipelineMediaAsset[]) => void;
   fetchRecentPosts: () => Promise<void>;
   restorePipelinePost: (postId: string) => Promise<boolean>;
+  /** Permanently delete a job (media files, copy, checkpoint). Returns an error message or null. */
+  deletePost: (postId: string) => Promise<string | null>;
   resumePipeline: (action: 'approve' | 'regenerate', feedback?: string) => Promise<boolean>;
 
   // Uploads
@@ -602,6 +604,35 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       set({ pipelineError: errorMessage(err, 'Failed to restore post state.'), restoringPostId: null });
       return false;
     }
+  },
+
+  deletePost: async (postId) => {
+    try {
+      await apiFetch(`/api/pipeline/${postId}`, { method: 'DELETE' });
+    } catch (err) {
+      return errorMessage(err, 'Failed to delete the job.');
+    }
+    set((state) => ({ recentPosts: state.recentPosts.filter((p) => p.id !== postId) }));
+    if (get().activePostId === postId) {
+      // The open job no longer exists: clear everything tied to it.
+      set({
+        activePostId: null,
+        activeThreadId: null,
+        latestContentBrief: null,
+        latestResearchContext: null,
+        latestResearchTelemetry: null,
+        pipelineStatus: 'idle',
+        pipelineSteps: createInitialPipelineSteps(),
+        pipelineMessage: null,
+        pipelineError: null,
+        pipelineTargets: {},
+        publishResults: {},
+        restoredMediaAssets: [],
+        regenerationCount: 0,
+      });
+    }
+    void get().fetchRecentPosts();
+    return null;
   },
 
   resumePipeline: async (action, feedback) => {

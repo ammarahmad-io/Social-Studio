@@ -14,6 +14,7 @@ import { placementDisplayName, platformFromKey } from '../../lib/platformMeta';
 import { createEmptyDraft, useStudioStore } from '../../store/useStudioStore';
 import type { EditableTargetDraft, PipelineMediaAsset } from '../../types/media';
 import { PlatformIcon } from '../ui/PlatformIcon';
+import { Skeleton } from '../ui/Skeleton';
 import { ContextInspectorDrawer } from './ContextInspectorDrawer';
 import { MetadataEditorPane } from './MetadataEditorPane';
 import { PlatformPreviewPane } from './PlatformPreviewPane';
@@ -34,6 +35,28 @@ export function formatCopyPackage(label: string, draft: EditableTargetDraft): st
   return sections.join('\n\n');
 }
 
+function ApprovalSkeleton() {
+  return (
+    <div role="status" aria-label="Opening job" className="space-y-5">
+      <div className="space-y-2">
+        <Skeleton className="h-3 w-24" />
+        <Skeleton className="h-8 w-64" />
+        <Skeleton className="h-3.5 w-80 max-w-full" />
+      </div>
+      <Skeleton className="h-14 w-full rounded-3xl" />
+      <div className="grid gap-5 lg:grid-cols-12">
+        <Skeleton className="h-[30rem] rounded-3xl lg:col-span-5 xl:col-span-4" />
+        <Skeleton className="h-[30rem] rounded-3xl lg:col-span-7 xl:col-span-5" />
+        <div className="space-y-5 lg:col-span-12 xl:col-span-3">
+          <Skeleton className="h-60 rounded-3xl" />
+          <Skeleton className="h-48 rounded-3xl" />
+        </div>
+      </div>
+      <span className="sr-only">Opening job…</span>
+    </div>
+  );
+}
+
 interface ApprovalStudioProps {
   onOpenAccounts: () => void;
   onNotify: (message: string) => void;
@@ -50,6 +73,7 @@ export function ApprovalStudio({ onOpenAccounts, onNotify }: ApprovalStudioProps
     pipelineError,
     regenerationCount,
     isResuming,
+    restoringPostId,
     latestContentBrief,
     latestResearchContext,
     latestResearchTelemetry,
@@ -154,6 +178,10 @@ export function ApprovalStudio({ onOpenAccounts, onNotify }: ApprovalStudioProps
     setPendingAction(null);
     if (ok) onNotify('Approved! Your final copy is saved. Choose visibility and publish.');
   };
+
+  if (restoringPostId) {
+    return <ApprovalSkeleton />;
+  }
 
   if (!hasTargets && pipelineStatus !== 'awaiting_approval' && pipelineStatus !== 'approved') {
     return (

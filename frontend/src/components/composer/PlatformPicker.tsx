@@ -1,4 +1,4 @@
-import { Check, LoaderCircle } from 'lucide-react';
+import { Check } from 'lucide-react';
 import {
   PLATFORM_NAMES,
   POST_TYPE_LABELS,
@@ -9,6 +9,7 @@ import {
 } from '../../lib/platformMeta';
 import { useStudioStore } from '../../store/useStudioStore';
 import { PlatformIcon } from '../ui/PlatformIcon';
+import { Skeleton } from '../ui/Skeleton';
 
 export function PlatformPicker() {
   const { specs, postType, selectedPlacements, loadingSpecs, togglePlacement } = useStudioStore();
@@ -52,8 +53,16 @@ export function PlatformPicker() {
       </p>
 
       {loadingSpecs ? (
-        <div className="flex items-center gap-2 py-8 text-sm text-muted">
-          <LoaderCircle size={16} className="animate-spin" /> Loading platforms…
+        <div role="status" aria-label="Loading platforms" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-2 2xl:grid-cols-3">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="flex items-center gap-2.5 rounded-2xl border border-indigo-50 p-2.5">
+              <Skeleton className="h-9 w-9 rounded-xl" />
+              <div className="flex-1 space-y-1.5">
+                <Skeleton className="h-3 w-3/4" />
+                <Skeleton className="h-2.5 w-1/2" />
+              </div>
+            </div>
+          ))}
         </div>
       ) : entries.length === 0 ? (
         <p className="rounded-2xl border border-dashed border-indigo-200 p-6 text-center text-xs text-muted">

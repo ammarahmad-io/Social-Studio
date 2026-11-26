@@ -31,7 +31,7 @@ import type {
 } from '../types/media';
 
 export type ContentLanguage = 'auto' | 'english' | 'hinglish';
-export type WorkspaceView = 'composer' | 'approval';
+export type WorkspaceView = 'composer' | 'approval' | 'jobs' | 'accounts' | 'storage' | 'search';
 export type PlatformDraft = EditableTargetDraft;
 
 const VALID_POST_TYPES: PostType[] = ['long_video', 'short_video', 'image_carousel'];
@@ -190,6 +190,8 @@ interface StudioState {
   regenerationCount: number;
   recentPosts: RecentPipelinePost[];
   recentPostsLoading: boolean;
+  /** Post currently being restored from Neon (drives "Opening…" UI). */
+  restoringPostId: string | null;
   isResuming: boolean;
 
   setActiveIngestion: (postId: string | null, brief: ContentBrief | null) => void;
@@ -433,6 +435,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   regenerationCount: 0,
   recentPosts: [],
   recentPostsLoading: false,
+  restoringPostId: null,
   isResuming: false,
 
   setActiveIngestion: (postId, brief) =>
@@ -490,7 +493,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   restorePipelinePost: async (postId) => {
-    set({ pipelineError: null });
+    set({ pipelineError: null, restoringPostId: postId });
     try {
       const data = await apiFetch<PipelineStateResponse>(`/api/pipeline/${postId}/state`);
       const nextPostType = VALID_POST_TYPES.includes(data.post_type as PostType)
@@ -592,10 +595,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         pipelineSteps: steps,
         pipelineMessage: data.user_action_required || null,
         pipelineError: null,
+        restoringPostId: null,
       });
       return true;
     } catch (err) {
-      set({ pipelineError: errorMessage(err, 'Failed to restore post state.') });
+      set({ pipelineError: errorMessage(err, 'Failed to restore post state.'), restoringPostId: null });
       return false;
     }
   },

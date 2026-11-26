@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer, selectinload
 
 from app.db.models import MediaAsset, Post, PostTarget
 from app.db.session import get_db
@@ -145,22 +145,38 @@ def _get_parent_graph_or_503() -> Any:
 @router.get("/posts")
 def list_recent_pipeline_posts(db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Return the latest 15 Post rows ordered by updated_at DESC."""
+    # selectinload: 2 round-trips instead of 1 + N lazy loads (each ~250ms to Neon).
+    # defer: skip heavy JSONB (transcripts, playbooks) the list never shows; content_brief
+    # still lazy-loads for the rare post that has no title anywhere.
     rows = (
-        db.execute(select(Post).order_by(Post.updated_at.desc()).limit(15))
+        db.execute(
+            select(Post)
+            .options(
+                selectinload(Post.targets),
+                defer(Post.content_brief),
+                defer(Post.research_context),
+                defer(Post.master_caption),
+                defer(Post.competitor_refs),
+            )
+            .order_by(Post.updated_at.desc())
+            .limit(15)
+        )
         .scalars()
         .all()
     )
     items: List[Dict[str, Any]] = []
     for post in rows:
-        preview_title = post.title or ""
-        if not preview_title and isinstance(post.content_brief, dict):
-            thesis = str(post.content_brief.get("core_thesis") or "").strip()
-            preview_title = thesis[:90] + ("…" if len(thesis) > 90 else "")
+        preview_title = ""
         for t in post.targets or []:
             meta = t.generated_metadata or {}
             if isinstance(meta, dict) and meta.get("title"):
                 preview_title = str(meta["title"])
                 break
+        if not preview_title:
+            preview_title = post.title or ""
+        if not preview_title and isinstance(post.content_brief, dict):
+            thesis = str(post.content_brief.get("core_thesis") or "").strip()
+            preview_title = thesis[:90] + ("…" if len(thesis) > 90 else "")
         if not preview_title:
             preview_title = f"{post.post_type} ({str(post.id)[:8]})"
 

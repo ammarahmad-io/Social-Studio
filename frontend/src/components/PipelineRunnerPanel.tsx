@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { describePipelineError } from '../lib/pipelineErrors';
 import { placementDisplayName, platformFromKey } from '../lib/platformMeta';
 import { useStudioStore } from '../store/useStudioStore';
 import type { PipelineStepKey, PipelineStepStatus } from '../types/media';
@@ -127,6 +128,28 @@ function ElapsedTimer() {
   );
 }
 
+function PipelineErrorBox({ raw }: { raw: string }) {
+  const info = describePipelineError(raw);
+  return (
+    <div className="rounded-2xl border border-rose-400/30 bg-rose-500/10 p-4 text-xs leading-relaxed" role="alert">
+      <p className="flex items-center gap-2 text-sm font-semibold text-rose-100">
+        <AlertTriangle size={15} className="shrink-0 text-rose-300" /> {info.title}
+      </p>
+      <p className="mt-1.5 text-rose-100/80">{info.hint}</p>
+      {info.details && info.details !== info.title && (
+        <details className="mt-2.5 group">
+          <summary className="cursor-pointer select-none text-[11px] font-semibold text-rose-200/70 hover:text-rose-100">
+            Technical details
+          </summary>
+          <p className="mt-1.5 max-h-32 overflow-y-auto break-words rounded-xl bg-black/25 p-2.5 font-mono text-[10.5px] text-rose-200/80">
+            {info.details}
+          </p>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export function PipelineRunnerPanel() {
   const {
     specs,
@@ -230,11 +253,7 @@ export function PipelineRunnerPanel() {
         })}
       </ol>
 
-      {pipelineError && (
-        <div className="rounded-2xl border border-rose-400/30 bg-rose-500/10 p-3 text-xs leading-relaxed text-rose-200">
-          {pipelineError}
-        </div>
-      )}
+      {pipelineError && <PipelineErrorBox raw={pipelineError} />}
 
       {pipelineStatus === 'halted' && pipelineMessage && (
         <div className="rounded-2xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-100">

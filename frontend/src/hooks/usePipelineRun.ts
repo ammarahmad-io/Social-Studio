@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { API_BASE, apiFetch } from '../lib/api';
+import { failRunningSteps } from '../lib/pipelineErrors';
 import { getCompatiblePlacements } from '../lib/pipelineReadiness';
 import { useStudioStore } from '../store/useStudioStore';
 import type {
@@ -258,6 +259,7 @@ export function usePipelineRun() {
           }
         }
         const st = useStudioStore.getState();
+        useStudioStore.setState({ pipelineSteps: failRunningSteps(st.pipelineSteps) });
         st.setPipelineStatus('error');
         st.setPipelineMeta({ pipelineError: errText });
         finish();
@@ -265,6 +267,7 @@ export function usePipelineRun() {
       });
     } catch (err) {
       const st = useStudioStore.getState();
+      useStudioStore.setState({ pipelineSteps: failRunningSteps(st.pipelineSteps) });
       st.setPipelineStatus('error');
       st.setPipelineMeta({
         pipelineError: err instanceof Error ? err.message : 'Failed to start pipeline.',

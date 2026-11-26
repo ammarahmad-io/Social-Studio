@@ -7,6 +7,7 @@ Layer 3: Automatic provider failover to Groq (llama-3.3-70b-versatile) via .with
 """
 
 import logging
+import re
 import time
 from typing import Any, Dict, List, Optional, Tuple, Type, TypeVar
 
@@ -38,12 +39,58 @@ OPENAI_RETRY_EXCEPTIONS = (
     openai.APIConnectionError,
 )
 
+# 429s are NOT retried here: a quick exponential backoff (~1-4s) cannot outlast Groq's
+# per-minute token window. _invoke_with_rate_limit_wait() honors the wait Groq asks for.
 GROQ_RETRY_EXCEPTIONS = (
-    groq.RateLimitError,
     groq.APITimeoutError,
     groq.InternalServerError,
     groq.APIConnectionError,
 )
+
+
+RATE_LIMIT_MAX_ATTEMPTS = 4
+RATE_LIMIT_MAX_WAIT_SEC = 65.0
+_TRY_AGAIN_RE = re.compile(r"try again in\s+(?:(\d+(?:\.\d+)?)m)?\s*(?:(\d+(?:\.\d+)?)s)?", re.IGNORECASE)
+
+
+def rate_limit_wait_seconds(err: Exception, attempt: int) -> float:
+    """Seconds to wait after a 429: Retry-After header, else "try again in 1m2.5s", else backoff."""
+    wait: Optional[float] = None
+    headers = getattr(getattr(err, "response", None), "headers", None)
+    if headers is not None:
+        raw = headers.get("retry-after")
+        if raw is not None:
+            try:
+                wait = float(raw)
+            except ValueError:
+                wait = None
+    if wait is None:
+        match = _TRY_AGAIN_RE.search(str(err))
+        if match and (match.group(1) or match.group(2)):
+            wait = float(match.group(1) or 0) * 60 + float(match.group(2) or 0)
+    if wait is None:
+        wait = float(2**attempt)
+    return min(wait + 1.0, RATE_LIMIT_MAX_WAIT_SEC)
+
+
+def _invoke_with_rate_limit_wait(runnable: Runnable, messages: List[Any], label: str) -> Any:
+    """Invoke a Groq runnable, sleeping out 429 token/request windows instead of failing the run."""
+    for attempt in range(1, RATE_LIMIT_MAX_ATTEMPTS + 1):
+        try:
+            return runnable.invoke(messages)
+        except groq.RateLimitError as err:
+            if attempt >= RATE_LIMIT_MAX_ATTEMPTS:
+                raise
+            wait_sec = rate_limit_wait_seconds(err, attempt)
+            logger.warning(
+                "%s 429 rate limit on attempt %d/%d; waiting %.1fs before retrying.",
+                label,
+                attempt,
+                RATE_LIMIT_MAX_ATTEMPTS,
+                wait_sec,
+            )
+            time.sleep(wait_sec)
+    raise RuntimeError("unreachable")  # pragma: no cover
 
 
 def build_agnes_structured_runnable(
@@ -148,7 +195,7 @@ def invoke_structured_with_telemetry(
 
     # Layer 3 Failover: Groq (llama-3.3-70b-versatile)
     fallback_runnable = fallback_override or build_groq_structured_runnable(schema)
-    result = fallback_runnable.invoke(messages)
+    result = _invoke_with_rate_limit_wait(fallback_runnable, messages, "Groq text fallback")
     if not isinstance(result, schema):
         result = schema.model_validate(result)
     latency_ms = int((time.perf_counter() - start) * 1000)
@@ -248,7 +295,7 @@ def invoke_vision_structured_with_telemetry(
             logger.warning("Agnes Vision LLM failed (%s); failing over to Groq Vision.", fallback_reason)
 
     fallback_runnable = fallback_override or build_groq_vision_structured_runnable(schema)
-    result = fallback_runnable.invoke(messages)
+    result = _invoke_with_rate_limit_wait(fallback_runnable, messages, "Groq vision fallback")
     if not isinstance(result, schema):
         result = schema.model_validate(result)
     latency_ms = int((time.perf_counter() - start) * 1000)

@@ -183,6 +183,8 @@ interface StudioState {
   pipelineSteps: Record<PipelineStepKey, PipelineStepState>;
   pipelineMessage: string | null;
   pipelineError: string | null;
+  pipelineStartedAt: number | null;
+  pipelineFinishedAt: number | null;
   pipelineTargets: Record<string, SEOTargetResult>;
   restoredMediaAssets: PipelineMediaAsset[];
   regenerationCount: number;
@@ -198,6 +200,8 @@ interface StudioState {
     pipelineMessage?: string | null;
     pipelineError?: string | null;
     regenerationCount?: number;
+    pipelineStartedAt?: number | null;
+    pipelineFinishedAt?: number | null;
   }) => void;
   resetPipelineSteps: () => void;
   updatePipelineStep: (step: PipelineStepKey, patch: Partial<PipelineStepState>) => void;
@@ -422,6 +426,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   pipelineSteps: createInitialPipelineSteps(),
   pipelineMessage: null,
   pipelineError: null,
+  pipelineStartedAt: null,
+  pipelineFinishedAt: null,
   pipelineTargets: {},
   restoredMediaAssets: [],
   regenerationCount: 0,

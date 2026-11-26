@@ -1,41 +1,45 @@
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Copy,
+  FileSearch,
+  LoaderCircle,
+  PenSquare,
+  RotateCw,
+  Sparkles,
+} from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { validateTargetDraft } from '../../lib/platformLimits';
+import { placementDisplayName, platformFromKey } from '../../lib/platformMeta';
 import { createEmptyDraft, useStudioStore } from '../../store/useStudioStore';
 import type { EditableTargetDraft, PipelineMediaAsset } from '../../types/media';
+import { PlatformIcon } from '../ui/PlatformIcon';
 import { ContextInspectorDrawer } from './ContextInspectorDrawer';
 import { MetadataEditorPane } from './MetadataEditorPane';
 import { PlatformPreviewPane } from './PlatformPreviewPane';
 import { PublishPanel } from './PublishPanel';
+import { QuickStatsCard } from './QuickStatsCard';
 
-function formatCopyPackage(label: string, draft: EditableTargetDraft): string {
+export function formatCopyPackage(label: string, draft: EditableTargetDraft): string {
   const sections: string[] = [`=== ${label} ===`];
   if (draft.title.trim()) sections.push(`TITLE:\n${draft.title.trim()}`);
   if (draft.caption.trim()) sections.push(`DESCRIPTION / CAPTION:\n${draft.caption.trim()}`);
   if (draft.chapters.length > 0) {
-    sections.push(
-      `CHAPTERS:\n${draft.chapters.map((c) => `${c.timestamp} ${c.title}`).join('\n')}`,
-    );
+    sections.push(`CHAPTERS:\n${draft.chapters.map((c) => `${c.timestamp} ${c.title}`).join('\n')}`);
   }
-  if (draft.hashtags.length > 0) {
-    sections.push(`HASHTAGS:\n${draft.hashtags.join(' ')}`);
-  }
-  if (draft.youtube_tags.length > 0) {
-    sections.push(`YOUTUBE KEYWORD TAGS:\n${draft.youtube_tags.join(', ')}`);
-  }
-  if (draft.pinned_comment.trim()) {
-    sections.push(`PINNED / FIRST COMMENT:\n${draft.pinned_comment.trim()}`);
-  }
-  if (draft.thumbnail_text.trim()) {
-    sections.push(`THUMBNAIL / COVER TEXT:\n${draft.thumbnail_text.trim()}`);
-  }
+  if (draft.hashtags.length > 0) sections.push(`HASHTAGS:\n${draft.hashtags.join(' ')}`);
+  if (draft.youtube_tags.length > 0) sections.push(`YOUTUBE KEYWORD TAGS:\n${draft.youtube_tags.join(', ')}`);
+  if (draft.pinned_comment.trim()) sections.push(`PINNED / FIRST COMMENT:\n${draft.pinned_comment.trim()}`);
+  if (draft.thumbnail_text.trim()) sections.push(`THUMBNAIL / COVER TEXT:\n${draft.thumbnail_text.trim()}`);
   return sections.join('\n\n');
 }
 
 interface ApprovalStudioProps {
   onOpenAccounts: () => void;
+  onNotify: (message: string) => void;
 }
 
-export function ApprovalStudio({ onOpenAccounts }: ApprovalStudioProps) {
+export function ApprovalStudio({ onOpenAccounts, onNotify }: ApprovalStudioProps) {
   const {
     specs,
     selectedPlacements,
@@ -44,7 +48,6 @@ export function ApprovalStudio({ onOpenAccounts }: ApprovalStudioProps) {
     pipelineTargets,
     pipelineStatus,
     pipelineError,
-    activeThreadId,
     regenerationCount,
     isResuming,
     latestContentBrief,
@@ -62,9 +65,9 @@ export function ApprovalStudio({ onOpenAccounts }: ApprovalStudioProps) {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
   const [feedbackInput, setFeedbackInput] = useState('');
-  const [copiedToast, setCopiedToast] = useState(false);
+  const [pendingAction, setPendingAction] = useState<'approve' | 'regenerate' | null>(null);
 
-  // Merge restored media assets (after reload/restart) or newly uploaded assets
+  // Restored media (after reload/restart) wins over freshly uploaded assets.
   const mediaAssets: PipelineMediaAsset[] = useMemo(() => {
     if (restoredMediaAssets.length > 0) return restoredMediaAssets;
     return uploadedAssets
@@ -92,31 +95,26 @@ export function ApprovalStudio({ onOpenAccounts }: ApprovalStudioProps) {
 
   const placementKeys = useMemo(() => {
     const targetKeys = Object.keys(pipelineTargets);
-    if (targetKeys.length > 0) return targetKeys;
-    return selectedPlacements;
+    return targetKeys.length > 0 ? targetKeys : selectedPlacements;
   }, [pipelineTargets, selectedPlacements]);
 
-  const activeKey = placementKeys.includes(activePlacementTab)
-    ? activePlacementTab
-    : placementKeys[0] ?? '';
+  const activeKey = placementKeys.includes(activePlacementTab) ? activePlacementTab : (placementKeys[0] ?? '');
   const activeSpec = activeKey ? specs[activeKey] : undefined;
-  const activeDraft: EditableTargetDraft =
-    (activeKey && platformDrafts[activeKey]) || createEmptyDraft();
+  const activeDraft: EditableTargetDraft = (activeKey && platformDrafts[activeKey]) || createEmptyDraft();
 
-  // Compute live validation across ALL active placements so Approve is safely gated
+  // Live validation across ALL placements so Approve is safely gated.
   const validationsByKey = useMemo(() => {
     const map: Record<string, ReturnType<typeof validateTargetDraft>> = {};
     for (const key of placementKeys) {
-      const d = platformDrafts[key] || createEmptyDraft();
-      map[key] = validateTargetDraft(key, d, specs[key], videoDurationSec);
+      map[key] = validateTargetDraft(key, platformDrafts[key] || createEmptyDraft(), specs[key], videoDurationSec);
     }
     return map;
   }, [placementKeys, platformDrafts, specs, videoDurationSec]);
 
-  const activeValidation = activeKey
-    ? validationsByKey[activeKey]
-    : { ok: true, errors: [], warnings: [] };
-  const allPlacementsValid = placementKeys.every((k) => validationsByKey[k]?.ok ?? true);
+  const activeValidation = (activeKey && validationsByKey[activeKey]) || { ok: true, errors: [], warnings: [] };
+  const invalidKeys = placementKeys.filter((k) => !(validationsByKey[k]?.ok ?? true));
+  const allPlacementsValid = invalidKeys.length === 0;
+  const hasTargets = Object.keys(pipelineTargets).length > 0;
 
   const handleSeekToSeconds = (seconds: number) => {
     const el = videoRef.current;
@@ -129,245 +127,227 @@ export function ApprovalStudio({ onOpenAccounts }: ApprovalStudioProps) {
 
   const handleCopyPackage = async () => {
     if (!activeKey) return;
-    const text = formatCopyPackage(activeSpec?.label || activeKey, activeDraft);
+    const text = formatCopyPackage(placementDisplayName(activeKey, activeSpec), activeDraft);
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedToast(true);
-      window.setTimeout(() => setCopiedToast(false), 2000);
+      onNotify(`Copied ${placementDisplayName(activeKey, activeSpec)} copy to clipboard`);
     } catch {
-      /* ignore */
+      onNotify('Could not access the clipboard');
     }
   };
 
   const handleRegenerate = async () => {
     const trimmed = feedbackInput.trim();
     if (!trimmed) return;
+    setPendingAction('regenerate');
     const ok = await resumePipeline('regenerate', trimmed);
+    setPendingAction(null);
     if (ok) {
       setFeedbackInput('');
+      onNotify('New version generated with your feedback');
     }
   };
 
-  if (placementKeys.length === 0) {
+  const handleApprove = async () => {
+    setPendingAction('approve');
+    const ok = await resumePipeline('approve');
+    setPendingAction(null);
+    if (ok) onNotify('Approved! Your final copy is saved. Choose visibility and publish.');
+  };
+
+  if (!hasTargets && pipelineStatus !== 'awaiting_approval' && pipelineStatus !== 'approved') {
     return (
-      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center">
-        <p className="text-sm font-medium text-slate-300">
-          No generated platform targets yet.
+      <section className="card mx-auto flex max-w-xl flex-col items-center px-6 py-14 text-center">
+        <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 text-white shadow-[var(--shadow-glow)]">
+          <Sparkles size={26} />
+        </span>
+        <h1 className="text-xl font-extrabold text-ink">Nothing to review yet</h1>
+        <p className="mt-2 max-w-sm text-sm text-muted">
+          Start an AI analysis in the Composer, or reopen a saved job from Recent Jobs. Your generated posts will show up here for review.
         </p>
-        <p className="mt-1 text-xs text-slate-500">
-          Run the AI Pipeline in Composer or restore a post from Recent Jobs to open Approval Studio.
-        </p>
-        <button
-          type="button"
-          onClick={() => setWorkspaceView('composer')}
-          className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
-        >
-          ← Back to Composer
+        <button type="button" onClick={() => setWorkspaceView('composer')} className="btn-primary mt-6">
+          <PenSquare size={16} /> Go to Composer
         </button>
       </section>
     );
   }
 
   return (
-    <div className="space-y-5">
-      {/* Top Studio Bar */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-900/80 p-4 shadow-lg xl:flex-row xl:items-center xl:justify-between">
-        {/* Placement Switcher Pills */}
-        <div className="flex flex-wrap items-center gap-2">
-          {placementKeys.map((key) => {
-            const spec = specs[key];
-            const target = pipelineTargets[key];
-            const val = validationsByKey[key];
-            const isActive = key === activeKey;
-            const dotColor = !val?.ok
-              ? 'bg-rose-400'
-              : val.warnings.length > 0
-                ? 'bg-amber-400'
-                : 'bg-emerald-400';
-
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setActivePlacementTab(key)}
-                className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
-                  isActive
-                    ? 'border-indigo-500 bg-indigo-600 text-white shadow'
-                    : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700'
-                }`}
-              >
-                <span className={`h-2 w-2 rounded-full ${dotColor}`} />
-                <span>{spec?.label || target?.label || key}</span>
-                {target && (
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                      isActive
-                        ? 'bg-indigo-800/80 text-indigo-100'
-                        : 'bg-slate-900 text-slate-300'
-                    }`}
-                  >
-                    {target.seo_score}/100
-                  </span>
-                )}
-              </button>
-            );
-          })}
+    <div className="space-y-5 pb-28">
+      {/* Header */}
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+        <div>
+          <button
+            type="button"
+            onClick={() => setWorkspaceView('composer')}
+            className="mb-2 inline-flex items-center gap-1 text-xs font-semibold text-muted hover:text-ink"
+          >
+            <ArrowLeft size={14} /> Composer
+          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">Approval Studio</h1>
+            {pipelineStatus === 'awaiting_approval' && (
+              <span className="chip bg-amber-100 text-amber-800">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" /> Waiting for your approval
+              </span>
+            )}
+            {pipelineStatus === 'approved' && (
+              <span className="chip bg-emerald-100 text-emerald-800">
+                <CheckCircle2 size={12} /> Approved
+              </span>
+            )}
+            {regenerationCount > 0 && (
+              <span className="chip bg-indigo-100 text-indigo-700">Revision #{regenerationCount}</span>
+            )}
+          </div>
+          <p className="mt-1 text-sm text-muted">Review and edit your content before publishing.</p>
         </div>
 
-        {/* Status & Utility Actions */}
-        <div className="flex flex-wrap items-center gap-2">
-          {pipelineStatus === 'awaiting_approval' && (
-            <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-500/40">
-              ⏸ Awaiting Approval · Neon Checkpoint
-            </span>
-          )}
-          {pipelineStatus === 'approved' && (
-            <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 ring-1 ring-emerald-500/40">
-              ✓ Approved · Ready for Stage 6
-            </span>
-          )}
-          {activeThreadId && (
-            <span
-              className="hidden rounded-md border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-[10px] text-slate-400 sm:inline-block"
-              title={`LangGraph thread_id: ${activeThreadId}`}
-            >
-              {activeThreadId}
-            </span>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setInspectorOpen(true)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-500 hover:text-white"
-          >
-            📋 Brief &amp; Playbook
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setInspectorOpen(true)} className="btn-ghost">
+            <FileSearch size={15} /> Brief &amp; research
           </button>
-
-          <button
-            type="button"
-            onClick={() => void handleCopyPackage()}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500 hover:text-white"
-          >
-            {copiedToast ? '✓ Copied!' : '⎘ Copy Package'}
+          <button type="button" onClick={() => void handleCopyPackage()} className="btn-ghost">
+            <Copy size={15} /> Copy text
           </button>
         </div>
       </div>
 
+      {/* Platform tabs */}
+      <div className="card flex gap-1.5 overflow-x-auto p-1.5" role="tablist" aria-label="Platforms">
+        {placementKeys.map((key) => {
+          const spec = specs[key];
+          const target = pipelineTargets[key];
+          const val = validationsByKey[key];
+          const isActive = key === activeKey;
+          const dot = !val?.ok ? 'bg-rose-500' : val.warnings.length > 0 ? 'bg-amber-400' : 'bg-emerald-500';
+          return (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setActivePlacementTab(key)}
+              className={`flex shrink-0 items-center gap-2 rounded-2xl py-1.5 pl-1.5 pr-3 text-xs font-semibold transition ${
+                isActive
+                  ? 'bg-slate-900 text-white shadow-[0_8px_20px_-10px_rgba(22,19,43,0.8)]'
+                  : 'text-ink hover:bg-indigo-50'
+              }`}
+            >
+              <PlatformIcon platform={platformFromKey(key, spec)} size="sm" />
+              <span className="whitespace-nowrap">{placementDisplayName(key, spec)}</span>
+              {target && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                    isActive ? 'bg-white/15 text-white' : 'bg-indigo-50 text-indigo-600'
+                  }`}
+                >
+                  {target.seo_score}
+                </span>
+              )}
+              <span className={`h-1.5 w-1.5 rounded-full ${dot}`} title={val?.ok ? 'Within limits' : 'Over a platform limit'} />
+            </button>
+          );
+        })}
+      </div>
+
       {pipelineError && (
-        <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700" role="alert">
           {pipelineError}
         </div>
       )}
 
-      {/* Split-Screen Studio Grid (Left 5 cols sticky preview / Right 7 cols editor + HITL bar) */}
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-        <div className="lg:sticky lg:top-6 lg:col-span-5">
-          <PlatformPreviewPane
-            specKey={activeKey}
-            draft={activeDraft}
-            mediaAssets={mediaAssets}
-            videoRef={videoRef}
-            activeSlideIndex={activeSlideIndex}
-            onSlideChange={setActiveSlideIndex}
-            onSeekToSeconds={handleSeekToSeconds}
-          />
+      {/* Studio grid */}
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+        <div className="lg:sticky lg:top-6 lg:col-span-5 xl:col-span-4">
+          <div className="card-dark p-2">
+            <PlatformPreviewPane
+              specKey={activeKey}
+              draft={activeDraft}
+              mediaAssets={mediaAssets}
+              videoRef={videoRef}
+              activeSlideIndex={activeSlideIndex}
+              onSlideChange={setActiveSlideIndex}
+              onSeekToSeconds={handleSeekToSeconds}
+            />
+          </div>
         </div>
 
-        <div className="space-y-4 lg:col-span-7">
-          <MetadataEditorPane
-            specKey={activeKey}
-            spec={activeSpec}
-            draft={activeDraft}
-            onChange={(patch) => updatePlatformDraft(activeKey, patch)}
-            validation={activeValidation}
-            imageCount={imageCount}
-            activeSlideIndex={activeSlideIndex}
-            onSelectSlide={setActiveSlideIndex}
-            onSeekToSeconds={handleSeekToSeconds}
-          />
+        <div className="lg:col-span-7 xl:col-span-5">
+          <div className="card-dark p-2">
+            <MetadataEditorPane
+              specKey={activeKey}
+              spec={activeSpec}
+              draft={activeDraft}
+              onChange={(patch) => updatePlatformDraft(activeKey, patch)}
+              validation={activeValidation}
+              imageCount={imageCount}
+              activeSlideIndex={activeSlideIndex}
+              onSelectSlide={setActiveSlideIndex}
+              onSeekToSeconds={handleSeekToSeconds}
+            />
+          </div>
+        </div>
 
-          {/* Sticky Bottom HITL Approval Bar */}
-          {pipelineStatus === 'awaiting_approval' && (
-            <div className="sticky bottom-4 z-20 space-y-3 rounded-xl border border-amber-500/40 bg-slate-950/95 p-4 shadow-2xl backdrop-blur">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div className="text-xs">
-                  <span className="font-semibold text-amber-200">
-                    Ready to lock in final copy?
-                  </span>
-                  {regenerationCount > 0 && (
-                    <span className="ml-2 rounded-full bg-indigo-500/20 px-2 py-0.5 text-[10px] text-indigo-200">
-                      Revision #{regenerationCount}
-                    </span>
-                  )}
-                  <p className="mt-0.5 text-[11px] text-slate-400">
-                    Saves all edited titles, descriptions, hashtags, YouTube tags, chapters, and alt-texts to Neon.
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => void resumePipeline('approve')}
-                  disabled={isResuming || !allPlacementsValid}
-                  title={
-                    !allPlacementsValid
-                      ? 'Fix hard platform limit errors before approving'
-                      : 'Approve and save final copy to Neon'
-                  }
-                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {isResuming ? 'Saving…' : '✓ Approve & Save Final Copy'}
-                </button>
-              </div>
-
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <input
-                  type="text"
-                  value={feedbackInput}
-                  onChange={(e) => setFeedbackInput(e.target.value)}
-                  disabled={isResuming}
-                  placeholder='Request AI Revisions (e.g., "Shorten YouTube title under 60 chars and sharpen hook")'
-                  className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-400 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleRegenerate()}
-                  disabled={isResuming || !feedbackInput.trim()}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/20 px-4 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/30 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {isResuming ? 'Regenerating…' : '↻ Regenerate'}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {pipelineStatus === 'approved' && (
-            <div className="space-y-4">
-              <div className="flex flex-col gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 p-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <p className="text-sm font-semibold text-emerald-200">
-                    ✓ Approved &amp; Saved to Neon
-                  </p>
-                  <p className="text-xs text-emerald-100/80">
-                    Final per-platform copy, split hashtags, and YouTube keyword tags are locked in and ready to publish.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyPackage()}
-                  className="self-start rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 sm:self-auto"
-                >
-                  {copiedToast ? '✓ Copied!' : 'Copy Final Package'}
-                </button>
-              </div>
-
-              <PublishPanel
-                placementKeys={placementKeys}
-                onOpenAccounts={onOpenAccounts}
-              />
-            </div>
-          )}
+        <div className="grid gap-5 sm:grid-cols-2 lg:col-span-12 xl:col-span-3 xl:grid-cols-1">
+          <QuickStatsCard target={pipelineTargets[activeKey]} validation={activeValidation} />
+          <PublishPanel placementKeys={placementKeys} onOpenAccounts={onOpenAccounts} />
         </div>
       </div>
+
+      {/* Sticky action bar */}
+      {pipelineStatus === 'awaiting_approval' && (
+        <div className="fixed inset-x-3 bottom-3 z-30 lg:left-[17rem] lg:right-6">
+          <div className="mx-auto flex max-w-[1400px] flex-col gap-2.5 rounded-3xl border border-white bg-white/90 p-3 shadow-[0_24px_50px_-20px_rgba(40,20,120,0.45)] backdrop-blur-xl md:flex-row md:items-center">
+            <div className="flex flex-1 items-center gap-2">
+              <input
+                type="text"
+                value={feedbackInput}
+                onChange={(e) => setFeedbackInput(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && void handleRegenerate()}
+                disabled={isResuming}
+                placeholder='Ask the AI for changes, e.g. "Make the hook punchier"'
+                aria-label="Feedback for the AI"
+                className="input-light py-2.5 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => void handleRegenerate()}
+                disabled={isResuming || !feedbackInput.trim()}
+                className="btn-ghost shrink-0"
+              >
+                {pendingAction === 'regenerate' ? (
+                  <LoaderCircle size={15} className="animate-spin" />
+                ) : (
+                  <RotateCw size={15} />
+                )}
+                <span className="hidden sm:inline">Regenerate</span>
+              </button>
+            </div>
+            <div className="flex items-center justify-between gap-3 md:justify-end">
+              {!allPlacementsValid && (
+                <span className="text-xs font-medium text-rose-600">
+                  Fix limits on {invalidKeys.length} platform{invalidKeys.length > 1 ? 's' : ''} to approve
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleApprove()}
+                disabled={isResuming || !allPlacementsValid}
+                className="btn-primary shrink-0"
+                title={allPlacementsValid ? 'Save the final copy and unlock publishing' : 'Fix platform limit errors first'}
+              >
+                {pendingAction === 'approve' ? (
+                  <LoaderCircle size={16} className="animate-spin" />
+                ) : (
+                  <CheckCircle2 size={16} />
+                )}
+                Approve all
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ContextInspectorDrawer
         open={inspectorOpen}

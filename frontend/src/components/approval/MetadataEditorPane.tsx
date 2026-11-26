@@ -131,7 +131,7 @@ export function MetadataEditorPane({
   };
 
   return (
-    <div className="space-y-5 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+    <div className="space-y-5 rounded-[1.25rem] p-3 sm:p-4">
       {/* Live Deterministic Validation Strip */}
       <div
         className={`rounded-lg border p-3 text-xs ${

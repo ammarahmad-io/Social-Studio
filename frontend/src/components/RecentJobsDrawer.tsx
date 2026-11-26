@@ -122,13 +122,13 @@ export function RecentJobsDrawer({ open, onClose }: RecentJobsDrawerProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/70 backdrop-blur-xs">
-      <div className="flex h-full w-full max-w-md flex-col border-l border-slate-800 bg-slate-900 shadow-2xl">
+    <div className="fixed inset-0 z-40 flex justify-end bg-[#120f26]/45 backdrop-blur-sm">
+      <div className="flex h-full w-full max-w-md flex-col border-l border-white/10 bg-gradient-to-b from-[#1c1838] to-[#120f24] sm:rounded-l-[2rem] shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
           <div>
-            <h2 className="text-base font-semibold text-white">Recent Pipeline Jobs</h2>
+            <h2 className="text-base font-semibold text-white">Recent jobs</h2>
             <p className="text-xs text-slate-400">
-              Restore any paused or approved post from Neon &amp; PostgresSaver.
+              Pick up any saved job right where you left off.
             </p>
           </div>
           <button

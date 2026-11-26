@@ -112,5 +112,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Run UI unit & component tests
+        run: npm test
+
       - name: Typecheck & build production bundle
         run: npm run build

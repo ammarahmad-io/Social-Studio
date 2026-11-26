@@ -53,6 +53,13 @@ class CheckpointerManager:
             min_size=1,
             max_size=5,
             open=True,
+            # Neon's proxy drops idle client connections (and a laptop sleep severs SSL).
+            # Validate on checkout so a dead socket is replaced instead of failing the run
+            # with "consuming input failed: SSL connection has been closed unexpectedly",
+            # and recycle idle connections before Neon closes them (mirrors SQLAlchemy's
+            # pool_pre_ping=True / pool_recycle=300 in app/db/session.py).
+            check=ConnectionPool.check_connection,
+            max_idle=240,
             kwargs={
                 "autocommit": True,
                 "row_factory": dict_row,

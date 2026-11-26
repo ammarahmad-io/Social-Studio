@@ -674,3 +674,45 @@ def delete_post_media_files(
         "deleted_assets": deleted_assets,
         "freed_bytes": freed_bytes,
     }
+
+
+# --------------------------------------------------------------------------- #
+# 7. DELETE /api/pipeline/{post_id} — Delete a Job Entirely
+# --------------------------------------------------------------------------- #
+@router.delete("/{post_id}")
+def delete_pipeline_post(post_id: uuid.UUID, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Delete a job: its stored media files, media rows, post + targets (cascade) and LangGraph thread."""
+    post = db.get(Post, post_id)
+    if post is None:
+        raise HTTPException(status_code=404, detail="Post not found.")
+
+    assets = (
+        db.execute(select(MediaAsset).where(MediaAsset.post_id == post.id))
+        .scalars()
+        .all()
+    )
+    storage_cfg = get_active_storage_config(db)
+    freed_bytes = 0
+    for asset in assets:
+        freed_bytes += int(asset.file_size_bytes or 0)
+        delete_stored_object(asset, storage_cfg)
+        db.delete(asset)
+
+    thread_id = post.thread_id
+    db.delete(post)
+    db.commit()
+
+    # Best-effort: drop the durable checkpoint thread so nothing can resume a deleted job.
+    if thread_id and checkpointer_manager.is_initialized:
+        try:
+            checkpointer_manager.get_checkpointer().delete_thread(thread_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not delete checkpoint thread %s: %s", thread_id, exc)
+    _PENDING_RUNS.pop(str(post_id), None)
+
+    return {
+        "ok": True,
+        "post_id": str(post_id),
+        "deleted_assets": len(assets),
+        "freed_bytes": freed_bytes,
+    }

@@ -2,10 +2,26 @@ import { create } from 'zustand';
 import { apiFetch } from '../lib/api';
 import type { PlatformSpecsMap, PostType } from '../types/specs';
 import type {
+  AccountsListResponse,
   ContentBrief,
+  EditableTargetDraft,
   MediaAssetItem,
+  PipelineMediaAsset,
+  PipelineResumeResponse,
+  PipelineStateResponse,
+  PipelineStatus,
+  PipelineStepKey,
+  PipelineStepState,
+  PublishPostResponse,
+  PublishTargetResult,
+  PublishVisibility,
+  RecentPipelinePost,
+  ResearchContext,
+  ResearchTelemetry,
   SearchSettings,
   SearchSettingsUpdate,
+  SEOTargetResult,
+  SocialAccountSummary,
   StorageSettings,
   StorageSettingsUpdate,
   TestR2Payload,
@@ -15,16 +31,108 @@ import type {
 } from '../types/media';
 
 export type ContentLanguage = 'auto' | 'english' | 'hinglish';
-
-export interface PlatformDraft {
-  title: string;
-  caption: string;
-  hashtags: string;
-}
+export type WorkspaceView = 'composer' | 'approval';
+export type PlatformDraft = EditableTargetDraft;
 
 const VALID_POST_TYPES: PostType[] = ['long_video', 'short_video', 'image_carousel'];
 
+export function createEmptyDraft(): EditableTargetDraft {
+  return {
+    title: '',
+    caption: '',
+    hashtags: [],
+    youtube_tags: [],
+    pinned_comment: '',
+    thumbnail_text: '',
+    chapters: [],
+    alt_texts: [],
+  };
+}
+
+export function createInitialPipelineSteps(): Record<PipelineStepKey, PipelineStepState> {
+  return {
+    ingesting: { status: 'pending', message: 'Waiting to start' },
+    researching: { status: 'pending', message: '7-day SEO Playbook cache' },
+    generating_seo: { status: 'pending', message: 'Strategist + Hybrid Critic' },
+    human_approval: { status: 'pending', message: 'LangGraph interrupt() gate' },
+  };
+}
+
+function normalizeHashtagArray(raw: string[] | string | undefined): string[] {
+  if (Array.isArray(raw)) {
+    return raw
+      .map((t) => String(t).trim().replace(/\s+/g, ''))
+      .filter(Boolean)
+      .map((t) => (t.startsWith('#') ? t : `#${t}`));
+  }
+  if (typeof raw === 'string') {
+    return raw
+      .replace(/,/g, ' ')
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .map((t) => (t.startsWith('#') ? t : `#${t}`));
+  }
+  return [];
+}
+
+export function targetToDraft(target: SEOTargetResult): EditableTargetDraft {
+  const ef = target.editor_fields;
+  const meta = (target.generated_metadata || {}) as Record<string, unknown>;
+  const rawYtTags =
+    ef?.youtube_tags ??
+    (Array.isArray(meta.youtube_tags)
+      ? (meta.youtube_tags as string[])
+      : Array.isArray(meta.tags)
+        ? (meta.tags as string[])
+        : []);
+
+  return {
+    title: ef?.title || (typeof meta.title === 'string' ? meta.title : ''),
+    caption:
+      ef?.caption ||
+      (typeof meta.description === 'string'
+        ? meta.description
+        : typeof meta.caption === 'string'
+          ? meta.caption
+          : ''),
+    hashtags: normalizeHashtagArray(ef?.hashtags),
+    youtube_tags: rawYtTags.map((t) => String(t).replace(/^#+/, '').trim()).filter(Boolean),
+    pinned_comment:
+      ef?.pinned_comment ||
+      (typeof meta.pinned_comment === 'string'
+        ? meta.pinned_comment
+        : typeof meta.first_comment === 'string'
+          ? meta.first_comment
+          : ''),
+    thumbnail_text:
+      ef?.thumbnail_text ||
+      (typeof meta.thumbnail_text === 'string'
+        ? meta.thumbnail_text
+        : typeof meta.cover_text_idea === 'string'
+          ? meta.cover_text_idea
+          : ''),
+    chapters: Array.isArray(ef?.chapters) ? ef.chapters : [],
+    alt_texts: Array.isArray(ef?.alt_texts) ? ef.alt_texts : [],
+  };
+}
+
+function targetsToDrafts(
+  targets: Record<string, SEOTargetResult> | undefined | null,
+): Record<string, EditableTargetDraft> {
+  const drafts: Record<string, EditableTargetDraft> = {};
+  if (!targets) return drafts;
+  for (const [specKey, target] of Object.entries(targets)) {
+    drafts[specKey] = targetToDraft(target);
+  }
+  return drafts;
+}
+
 interface StudioState {
+  // Workspace view
+  workspaceView: WorkspaceView;
+  setWorkspaceView: (view: WorkspaceView) => void;
+
   // Platform specs / composer
   specs: PlatformSpecsMap;
   postType: PostType;
@@ -33,7 +141,7 @@ interface StudioState {
   caption: string; // User thoughts / instructions for AI workflow
   language: ContentLanguage;
   competitorRefs: string[];
-  platformDrafts: Record<string, PlatformDraft>;
+  platformDrafts: Record<string, EditableTargetDraft>;
   loadingSpecs: boolean;
   error: string | null;
   setPostType: (postType: PostType) => void;
@@ -42,8 +150,8 @@ interface StudioState {
   addCompetitorRef: (url: string) => void;
   removeCompetitorRef: (url: string) => void;
   setActivePlacementTab: (specKey: string) => void;
-  updatePlatformDraft: (specKey: string, patch: Partial<PlatformDraft>) => void;
-  applyGeneratedDrafts: (draftsBySpec: Record<string, PlatformDraft>) => void;
+  updatePlatformDraft: (specKey: string, patch: Partial<EditableTargetDraft>) => void;
+  applyGeneratedDrafts: (draftsBySpec: Record<string, EditableTargetDraft>) => void;
   togglePlacement: (specKey: string) => void;
   fetchSpecs: () => Promise<void>;
 
@@ -65,10 +173,43 @@ interface StudioState {
   saveSearchSettings: (update: SearchSettingsUpdate) => Promise<boolean>;
   testSearchConnection: (payload: TestSearchPayload) => Promise<TestSearchResult>;
 
-  // Active ingested post (for Stage 3A Web Research & Stage 3B SEO)
+  // Active ingested post & Stage 4/5 Unified Pipeline state
   activePostId: string | null;
+  activeThreadId: string | null;
   latestContentBrief: ContentBrief | null;
+  latestResearchContext: ResearchContext | null;
+  latestResearchTelemetry: ResearchTelemetry | null;
+  pipelineStatus: PipelineStatus;
+  pipelineSteps: Record<PipelineStepKey, PipelineStepState>;
+  pipelineMessage: string | null;
+  pipelineError: string | null;
+  pipelineTargets: Record<string, SEOTargetResult>;
+  restoredMediaAssets: PipelineMediaAsset[];
+  regenerationCount: number;
+  recentPosts: RecentPipelinePost[];
+  recentPostsLoading: boolean;
+  isResuming: boolean;
+
   setActiveIngestion: (postId: string | null, brief: ContentBrief | null) => void;
+  setPipelineStatus: (status: PipelineStatus) => void;
+  setPipelineMeta: (patch: {
+    activePostId?: string | null;
+    activeThreadId?: string | null;
+    pipelineMessage?: string | null;
+    pipelineError?: string | null;
+    regenerationCount?: number;
+  }) => void;
+  resetPipelineSteps: () => void;
+  updatePipelineStep: (step: PipelineStepKey, patch: Partial<PipelineStepState>) => void;
+  setLatestResearch: (
+    ctx: ResearchContext | null,
+    telemetry?: ResearchTelemetry | null,
+  ) => void;
+  setPipelineTargets: (targets: Record<string, SEOTargetResult>) => void;
+  setRestoredMediaAssets: (assets: PipelineMediaAsset[]) => void;
+  fetchRecentPosts: () => Promise<void>;
+  restorePipelinePost: (postId: string) => Promise<boolean>;
+  resumePipeline: (action: 'approve' | 'regenerate', feedback?: string) => Promise<boolean>;
 
   // Uploads
   uploading: boolean;
@@ -79,14 +220,36 @@ interface StudioState {
   addUploadedAsset: (asset: MediaAssetItem) => void;
   removeUploadedAsset: (assetId: string) => Promise<void>;
   clearUploadedAssets: () => Promise<void>;
+
+  // Stage 6A: Connected Accounts & Publishing
+  connectedAccounts: SocialAccountSummary[];
+  youtubeOAuthConfigured: boolean;
+  accountsLoading: boolean;
+  accountsError: string | null;
+  oauthNotice: { type: 'success' | 'error'; message: string } | null;
+  isPublishing: boolean;
+  publishResults: Record<string, PublishTargetResult>;
+  fetchConnectedAccounts: () => Promise<void>;
+  startYouTubeOAuth: () => Promise<void>;
+  disconnectAccount: (accountId: string) => Promise<boolean>;
+  publishPost: (
+    postId: string,
+    options: {
+      placement_keys?: string[];
+      visibility: PublishVisibility;
+      account_ids?: Record<string, string>;
+    },
+  ) => Promise<PublishPostResponse | null>;
+  setOauthNotice: (notice: { type: 'success' | 'error'; message: string } | null) => void;
 }
 
 const errorMessage = (err: unknown, fallback: string) =>
   err instanceof Error ? err.message : fallback;
 
-const emptyDraft: PlatformDraft = { title: '', caption: '', hashtags: '' };
-
 export const useStudioStore = create<StudioState>((set, get) => ({
+  workspaceView: 'composer',
+  setWorkspaceView: (workspaceView) => set({ workspaceView }),
+
   specs: {},
   postType: 'short_video',
   selectedPlacements: ['instagram_reels', 'tiktok_video', 'youtube_shorts'],
@@ -118,7 +281,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setActivePlacementTab: (specKey) => set({ activePlacementTab: specKey }),
 
   updatePlatformDraft: (specKey, patch) => {
-    const existing = get().platformDrafts[specKey] ?? emptyDraft;
+    const existing = get().platformDrafts[specKey] ?? createEmptyDraft();
     set({
       platformDrafts: {
         ...get().platformDrafts,
@@ -251,9 +414,265 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   activePostId: null,
+  activeThreadId: null,
   latestContentBrief: null,
+  latestResearchContext: null,
+  latestResearchTelemetry: null,
+  pipelineStatus: 'idle',
+  pipelineSteps: createInitialPipelineSteps(),
+  pipelineMessage: null,
+  pipelineError: null,
+  pipelineTargets: {},
+  restoredMediaAssets: [],
+  regenerationCount: 0,
+  recentPosts: [],
+  recentPostsLoading: false,
+  isResuming: false,
+
   setActiveIngestion: (postId, brief) =>
     set({ activePostId: postId, latestContentBrief: brief }),
+
+  setPipelineStatus: (pipelineStatus) => set({ pipelineStatus }),
+
+  setPipelineMeta: (patch) => set((state) => ({ ...state, ...patch })),
+
+  resetPipelineSteps: () =>
+    set({
+      pipelineSteps: createInitialPipelineSteps(),
+      pipelineError: null,
+      pipelineMessage: null,
+    }),
+
+  updatePipelineStep: (step, patch) =>
+    set((state) => ({
+      pipelineSteps: {
+        ...state.pipelineSteps,
+        [step]: {
+          ...state.pipelineSteps[step],
+          ...patch,
+        },
+      },
+    })),
+
+  setLatestResearch: (ctx, telemetry) =>
+    set((state) => ({
+      latestResearchContext: ctx,
+      latestResearchTelemetry: telemetry !== undefined ? telemetry : state.latestResearchTelemetry,
+    })),
+
+  setPipelineTargets: (targets) => {
+    const drafts = targetsToDrafts(targets);
+    const keys = Object.keys(drafts);
+    set((state) => ({
+      pipelineTargets: targets,
+      platformDrafts: { ...state.platformDrafts, ...drafts },
+      selectedPlacements: keys.length > 0 ? keys : state.selectedPlacements,
+      activePlacementTab: keys[0] || state.activePlacementTab,
+    }));
+  },
+
+  setRestoredMediaAssets: (restoredMediaAssets) => set({ restoredMediaAssets }),
+
+  fetchRecentPosts: async () => {
+    set({ recentPostsLoading: true });
+    try {
+      const data = await apiFetch<{ posts: RecentPipelinePost[] }>('/api/pipeline/posts');
+      set({ recentPosts: data.posts ?? [], recentPostsLoading: false });
+    } catch {
+      set({ recentPostsLoading: false });
+    }
+  },
+
+  restorePipelinePost: async (postId) => {
+    set({ pipelineError: null });
+    try {
+      const data = await apiFetch<PipelineStateResponse>(`/api/pipeline/${postId}/state`);
+      const nextPostType = VALID_POST_TYPES.includes(data.post_type as PostType)
+        ? (data.post_type as PostType)
+        : get().postType;
+      const nextLang: ContentLanguage =
+        data.language === 'english' || data.language === 'hinglish' || data.language === 'auto'
+          ? data.language
+          : 'auto';
+
+      const steps = createInitialPipelineSteps();
+      if (data.content_brief) {
+        steps.ingesting = { status: 'completed', message: 'Restored ContentBrief from Neon' };
+      } else if (data.status === 'needs_user_note') {
+        steps.ingesting = {
+          status: 'halted',
+          message: data.user_action_required || 'Needs creator note',
+        };
+      }
+      if (data.research_context) {
+        steps.researching = { status: 'completed', message: 'Restored SEO Playbook from Neon' };
+      }
+      const targetKeys = Object.keys(data.targets || {});
+      if (targetKeys.length > 0) {
+        steps.generating_seo = {
+          status: 'completed',
+          message: `${targetKeys.length} platform package(s) loaded`,
+        };
+      }
+
+      let status: PipelineStatus = 'idle';
+      let nextView: WorkspaceView = 'composer';
+      if (data.is_interrupted || data.status === 'awaiting_approval') {
+        status = 'awaiting_approval';
+        nextView = 'approval';
+        steps.human_approval = {
+          status: 'awaiting',
+          message: 'Paused at LangGraph checkpoint — ready for review',
+        };
+      } else if (
+        data.status === 'approved' ||
+        data.status === 'published' ||
+        data.status === 'partially_published'
+      ) {
+        status = 'approved';
+        nextView = 'approval';
+        steps.human_approval = {
+          status: 'completed',
+          message:
+            data.status === 'published'
+              ? 'Approved & published live'
+              : 'Approved and saved to Neon',
+        };
+      } else if (data.status === 'needs_user_note') {
+        status = 'halted';
+      }
+
+      const restoredPublishResults: Record<string, PublishTargetResult> = {};
+      for (const [specKey, target] of Object.entries(data.targets || {})) {
+        if (target.publish_status === 'published' || target.publish_status === 'failed') {
+          restoredPublishResults[specKey] = {
+            spec_key: specKey,
+            platform: specKey.startsWith('youtube') ? 'youtube' : specKey.split('_')[0],
+            ok: target.publish_status === 'published',
+            publish_status: target.publish_status,
+            external_post_id: target.external_post_id ?? null,
+            published_url: target.published_url ?? null,
+            published_at: target.published_at ?? null,
+            error_message: target.error_message ?? null,
+          };
+        }
+      }
+
+      const drafts = targetsToDrafts(data.targets);
+      const restoredPlacements =
+        data.selected_placements.length > 0
+          ? data.selected_placements
+          : get().selectedPlacements;
+
+      set({
+        workspaceView: nextView,
+        activePostId: data.post_id,
+        activeThreadId: data.thread_id,
+        postType: nextPostType,
+        language: nextLang,
+        caption: data.user_instructions || '',
+        competitorRefs: data.competitor_refs || [],
+        selectedPlacements: restoredPlacements,
+        activePlacementTab: restoredPlacements[0] || get().activePlacementTab,
+        latestContentBrief: data.content_brief,
+        latestResearchContext: data.research_context,
+        latestResearchTelemetry: data.research_telemetry ?? null,
+        pipelineTargets: data.targets || {},
+        publishResults: restoredPublishResults,
+        restoredMediaAssets: data.media_assets || [],
+        platformDrafts: { ...get().platformDrafts, ...drafts },
+        regenerationCount: data.regeneration_count || 0,
+        pipelineStatus: status,
+        pipelineSteps: steps,
+        pipelineMessage: data.user_action_required || null,
+        pipelineError: null,
+      });
+      return true;
+    } catch (err) {
+      set({ pipelineError: errorMessage(err, 'Failed to restore post state.') });
+      return false;
+    }
+  },
+
+  resumePipeline: async (action, feedback) => {
+    const { activePostId, selectedPlacements, platformDrafts, pipelineTargets } = get();
+    if (!activePostId) return false;
+
+    set({ isResuming: true, pipelineError: null });
+    if (action === 'regenerate') {
+      get().updatePipelineStep('generating_seo', {
+        status: 'running',
+        message: 'Regenerating SEO copy with your feedback…',
+      });
+      get().updatePipelineStep('human_approval', {
+        status: 'pending',
+        message: 'Waiting for revised copy',
+      });
+    }
+
+    try {
+      const editedTargets: Record<string, EditableTargetDraft> = {};
+      if (action === 'approve') {
+        const keys = Array.from(
+          new Set([...Object.keys(pipelineTargets), ...selectedPlacements]),
+        );
+        for (const key of keys) {
+          if (platformDrafts[key]) {
+            editedTargets[key] = platformDrafts[key];
+          }
+        }
+      }
+
+      const data = await apiFetch<PipelineResumeResponse>(
+        `/api/pipeline/${activePostId}/resume`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            action,
+            edited_targets: action === 'approve' ? editedTargets : undefined,
+            feedback: action === 'regenerate' ? (feedback || '').trim() : undefined,
+          }),
+        },
+      );
+
+      const drafts = targetsToDrafts(data.targets);
+      const nextStatus: PipelineStatus = data.is_interrupted
+        ? 'awaiting_approval'
+        : data.status === 'approved'
+          ? 'approved'
+          : 'idle';
+
+      set((state) => ({
+        isResuming: false,
+        pipelineStatus: nextStatus,
+        regenerationCount: data.regeneration_count || 0,
+        pipelineTargets: data.targets || state.pipelineTargets,
+        platformDrafts: { ...state.platformDrafts, ...drafts },
+        pipelineSteps: {
+          ...state.pipelineSteps,
+          generating_seo: {
+            status: 'completed',
+            message:
+              action === 'regenerate'
+                ? `Revision #${data.regeneration_count} generated`
+                : state.pipelineSteps.generating_seo.message,
+          },
+          human_approval: data.is_interrupted
+            ? { status: 'awaiting', message: 'Revised copy ready for approval' }
+            : { status: 'completed', message: 'Approved & saved to Neon' },
+        },
+      }));
+
+      void get().fetchRecentPosts();
+      return true;
+    } catch (err) {
+      set({
+        isResuming: false,
+        pipelineError: errorMessage(err, 'Failed to resume pipeline.'),
+      });
+      return false;
+    }
+  },
 
   uploading: false,
   uploadProgress: 0,
@@ -285,5 +704,96 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     await Promise.allSettled(
       assets.map((a) => apiFetch(`/api/uploads/${a.asset_id}`, { method: 'DELETE' })),
     );
+  },
+
+  connectedAccounts: [],
+  youtubeOAuthConfigured: false,
+  accountsLoading: false,
+  accountsError: null,
+  oauthNotice: null,
+  isPublishing: false,
+  publishResults: {},
+
+  setOauthNotice: (oauthNotice) => set({ oauthNotice }),
+
+  fetchConnectedAccounts: async () => {
+    set({ accountsLoading: true, accountsError: null });
+    try {
+      const data = await apiFetch<AccountsListResponse>('/api/oauth/accounts');
+      set({
+        connectedAccounts: data.accounts ?? [],
+        youtubeOAuthConfigured: Boolean(data.configured_providers?.youtube),
+        accountsLoading: false,
+      });
+    } catch (err) {
+      set({
+        accountsError: errorMessage(err, 'Failed to load connected accounts'),
+        accountsLoading: false,
+      });
+    }
+  },
+
+  startYouTubeOAuth: async () => {
+    set({ accountsError: null });
+    try {
+      const data = await apiFetch<{ auth_url: string }>('/api/oauth/youtube/authorize');
+      window.location.href = data.auth_url;
+    } catch (err) {
+      set({ accountsError: errorMessage(err, 'Failed to start YouTube OAuth flow') });
+    }
+  },
+
+  disconnectAccount: async (accountId) => {
+    set({ accountsError: null });
+    try {
+      await apiFetch(`/api/oauth/accounts/${accountId}`, { method: 'DELETE' });
+      set((state) => ({
+        connectedAccounts: state.connectedAccounts.filter((a) => a.id !== accountId),
+      }));
+      return true;
+    } catch (err) {
+      set({ accountsError: errorMessage(err, 'Failed to disconnect account') });
+      return false;
+    }
+  },
+
+  publishPost: async (postId, options) => {
+    set({ isPublishing: true, pipelineError: null });
+    try {
+      const data = await apiFetch<PublishPostResponse>(`/api/publish/${postId}`, {
+        method: 'POST',
+        body: JSON.stringify(options),
+      });
+
+      const nextResults = { ...get().publishResults };
+      const nextTargets = { ...get().pipelineTargets };
+      for (const item of data.results || []) {
+        nextResults[item.spec_key] = item;
+        if (nextTargets[item.spec_key]) {
+          nextTargets[item.spec_key] = {
+            ...nextTargets[item.spec_key],
+            publish_status: item.publish_status,
+            external_post_id: item.external_post_id,
+            published_url: item.published_url,
+            error_message: item.error_message,
+            published_at: item.published_at,
+          };
+        }
+      }
+
+      set({
+        isPublishing: false,
+        publishResults: nextResults,
+        pipelineTargets: nextTargets,
+      });
+      void get().fetchRecentPosts();
+      return data;
+    } catch (err) {
+      set({
+        isPublishing: false,
+        pipelineError: errorMessage(err, 'Publishing failed.'),
+      });
+      return null;
+    }
   },
 }));

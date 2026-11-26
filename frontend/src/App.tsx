@@ -1,12 +1,20 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { AccountsDrawer } from './components/AccountsDrawer';
+import { ApprovalStudio } from './components/approval/ApprovalStudio';
 import { ImageIngestPanel } from './components/ImageIngestPanel';
+import { PipelineRunnerPanel } from './components/PipelineRunnerPanel';
+import { RecentJobsDrawer } from './components/RecentJobsDrawer';
 import { ResearchPanel } from './components/ResearchPanel';
 import { SearchSettingsDrawer } from './components/SearchSettingsDrawer';
 import { SEOStrategyPanel } from './components/SEOStrategyPanel';
 import { StorageSettingsDrawer } from './components/StorageSettingsDrawer';
 import { UploadZone } from './components/UploadZone';
 import { VideoIngestPanel } from './components/VideoIngestPanel';
-import { useStudioStore, type ContentLanguage } from './store/useStudioStore';
+import {
+  createEmptyDraft,
+  useStudioStore,
+  type ContentLanguage,
+} from './store/useStudioStore';
 import type { PlatformPlacementSpec, PostType } from './types/specs';
 
 const LANGUAGE_OPTIONS: { value: ContentLanguage; label: string; hint: string }[] = [
@@ -49,6 +57,8 @@ function summarizeSpecRules(spec: PlatformPlacementSpec): string {
 
 export function App() {
   const {
+    workspaceView,
+    setWorkspaceView,
     specs,
     postType,
     selectedPlacements,
@@ -57,11 +67,16 @@ export function App() {
     language,
     competitorRefs,
     platformDrafts,
+    pipelineTargets,
+    pipelineStatus,
     loadingSpecs,
     error,
     storageSettings,
     storageNotice,
     searchSettings,
+    recentPosts,
+    connectedAccounts,
+    oauthNotice,
     setPostType,
     setCaption,
     setLanguage,
@@ -73,11 +88,17 @@ export function App() {
     fetchSpecs,
     fetchStorageSettings,
     fetchSearchSettings,
+    fetchRecentPosts,
+    fetchConnectedAccounts,
     setStorageNotice,
+    setOauthNotice,
   } = useStudioStore();
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchDrawerOpen, setSearchDrawerOpen] = useState(false);
+  const [accountsDrawerOpen, setAccountsDrawerOpen] = useState(false);
+  const [jobsDrawerOpen, setJobsDrawerOpen] = useState(false);
+  const [manualControlsOpen, setManualControlsOpen] = useState(false);
   const [refsOpen, setRefsOpen] = useState(false);
   const [refInput, setRefInput] = useState('');
 
@@ -85,7 +106,37 @@ export function App() {
     fetchSpecs();
     fetchStorageSettings();
     fetchSearchSettings();
-  }, [fetchSpecs, fetchStorageSettings, fetchSearchSettings]);
+    void fetchRecentPosts();
+    void fetchConnectedAccounts();
+
+    // Handle OAuth callback query parameters cleanly
+    const params = new URLSearchParams(window.location.search);
+    const oauthProvider = params.get('oauth_provider');
+    const oauthStatus = params.get('oauth_status');
+    const oauthError = params.get('oauth_error');
+    if (oauthProvider && oauthStatus) {
+      if (oauthStatus === 'connected') {
+        setOauthNotice({
+          type: 'success',
+          message: `Connected ${oauthProvider.toUpperCase()} account successfully!`,
+        });
+        void fetchConnectedAccounts();
+      } else {
+        setOauthNotice({
+          type: 'error',
+          message: oauthError || `Failed to connect ${oauthProvider} account.`,
+        });
+      }
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }, [
+    fetchSpecs,
+    fetchStorageSettings,
+    fetchSearchSettings,
+    fetchRecentPosts,
+    fetchConnectedAccounts,
+    setOauthNotice,
+  ]);
 
   // Auto-dismiss fallback notices
   useEffect(() => {
@@ -102,12 +153,12 @@ export function App() {
       ? activePlacementTab
       : selectedPlacements[0] ?? '';
   const currentSpec = currentTabKey ? specs[currentTabKey] : undefined;
-  const currentDraft = (currentTabKey && platformDrafts[currentTabKey]) || {
-    title: '',
-    caption: '',
-    hashtags: '',
-  };
+  const currentDraft = (currentTabKey && platformDrafts[currentTabKey]) || createEmptyDraft();
   const isYouTubeTab = currentSpec?.platform === 'youtube';
+  const hasApprovalTargets =
+    Object.keys(pipelineTargets).length > 0 ||
+    pipelineStatus === 'awaiting_approval' ||
+    pipelineStatus === 'approved';
 
   const handleAddRef = (e: FormEvent) => {
     e.preventDefault();
@@ -127,6 +178,74 @@ export function App() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {hasApprovalTargets && (
+              <div className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceView('composer')}
+                  className={`rounded-md px-3 py-1.5 font-semibold transition ${
+                    workspaceView === 'composer'
+                      ? 'bg-indigo-600 text-white shadow'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Composer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceView('approval')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold transition ${
+                    workspaceView === 'approval'
+                      ? 'bg-indigo-600 text-white shadow'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <span>Approval Studio</span>
+                  {pipelineStatus === 'awaiting_approval' && (
+                    <span className="h-2 w-2 rounded-full bg-amber-400" />
+                  )}
+                  {pipelineStatus === 'approved' && (
+                    <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                  )}
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setJobsDrawerOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-slate-200 hover:border-indigo-500"
+            >
+              <span className="text-slate-400">Recent Jobs</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-medium ring-1 ${
+                  recentPosts.some((p) => p.status === 'awaiting_approval')
+                    ? 'bg-amber-500/15 text-amber-300 ring-amber-500/40'
+                    : 'bg-slate-800 text-slate-300 ring-slate-700'
+                }`}
+              >
+                {recentPosts.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAccountsDrawerOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-slate-200 hover:border-indigo-500"
+            >
+              <span className="text-slate-400">Accounts</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-medium ring-1 ${
+                  connectedAccounts.length > 0
+                    ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/40'
+                    : 'bg-slate-800 text-slate-400 ring-slate-700'
+                }`}
+              >
+                {connectedAccounts.length}
+              </span>
+              <span aria-hidden>⚙</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setSearchDrawerOpen(true)}
@@ -179,6 +298,28 @@ export function App() {
           </div>
         )}
 
+        {oauthNotice && (
+          <div
+            className={`flex items-center justify-between gap-3 rounded-lg border p-3.5 text-sm ${
+              oauthNotice.type === 'success'
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                : 'border-rose-500/40 bg-rose-500/15 text-rose-200'
+            }`}
+          >
+            <span>{oauthNotice.message}</span>
+            <button
+              type="button"
+              onClick={() => setOauthNotice(null)}
+              className="text-xs opacity-80 hover:opacity-100"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        {workspaceView === 'approval' ? (
+          <ApprovalStudio onOpenAccounts={() => setAccountsDrawerOpen(true)} />
+        ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <div className="space-y-6 lg:col-span-2">
             {/* 0. Smart Post Type Selector (LangGraph Stage 2 Ingestion Router) */}
@@ -330,17 +471,34 @@ export function App() {
               </div>
             </section>
 
-            {/* 3. Stage 2 AI Ingestion Evaluation Panels */}
-            <VideoIngestPanel />
-            <ImageIngestPanel />
+            {/* 3. Stage 4 Unified AI Pipeline & Durable HITL Approval Gate */}
+            <PipelineRunnerPanel />
 
-            {/* 3A. Stage 3A Web Research Evaluation Panel */}
-            <ResearchPanel />
+            {/* Manual Step-by-Step Controls Accordion (Stage 2 / 3A / 3B) */}
+            <section className="rounded-xl border border-slate-800/80 bg-slate-900/40">
+              <button
+                type="button"
+                onClick={() => setManualControlsOpen((prev) => !prev)}
+                className="flex w-full items-center justify-between px-5 py-3.5 text-left text-xs font-semibold text-slate-300 hover:text-white"
+              >
+                <span>
+                  Manual Step-by-Step Controls (Stage 2 Ingestion · Stage 3A Playbook · Stage 3B Strategist)
+                </span>
+                <span className="text-slate-500">
+                  {manualControlsOpen ? '▴ Hide manual controls' : '▾ Expand manual controls'}
+                </span>
+              </button>
+              {manualControlsOpen && (
+                <div className="space-y-4 border-t border-slate-800/80 p-4">
+                  <VideoIngestPanel />
+                  <ImageIngestPanel />
+                  <ResearchPanel />
+                  <SEOStrategyPanel />
+                </div>
+              )}
+            </section>
 
-            {/* 3B. Stage 3B Spec-Driven SEO Strategist & Critic Panel */}
-            <SEOStrategyPanel />
-
-            {/* 3. Per-Platform Tabbed Output & SEO Editor */}
+            {/* 4. Per-Platform Tabbed Output & SEO Editor */}
             <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/60 p-6">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
@@ -375,7 +533,7 @@ export function App() {
                     {selectedPlacements.map((key) => {
                       const spec = specs[key];
                       if (!spec) return null;
-                      const draft = platformDrafts[key] ?? { title: '', caption: '', hashtags: '' };
+                      const draft = platformDrafts[key] ?? createEmptyDraft();
                       const over = draft.caption.length > spec.max_caption_length;
                       const isActive = key === currentTabKey;
                       return (
@@ -476,9 +634,14 @@ export function App() {
                         </div>
                         <input
                           type="text"
-                          value={currentDraft.hashtags}
+                          value={currentDraft.hashtags.join(' ')}
                           onChange={(e) =>
-                            updatePlatformDraft(currentTabKey, { hashtags: e.target.value })
+                            updatePlatformDraft(currentTabKey, {
+                              hashtags: e.target.value
+                                .split(/\s+/)
+                                .map((t) => t.trim())
+                                .filter(Boolean),
+                            })
                           }
                           placeholder="#travel #vlog #hunza"
                           className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
@@ -563,6 +726,7 @@ export function App() {
             )}
           </section>
         </div>
+        )}
       </div>
 
       {storageNotice && (
@@ -580,6 +744,8 @@ export function App() {
 
       <StorageSettingsDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
       <SearchSettingsDrawer open={searchDrawerOpen} onClose={() => setSearchDrawerOpen(false)} />
+      <AccountsDrawer open={accountsDrawerOpen} onClose={() => setAccountsDrawerOpen(false)} />
+      <RecentJobsDrawer open={jobsDrawerOpen} onClose={() => setJobsDrawerOpen(false)} />
     </div>
   );
 }

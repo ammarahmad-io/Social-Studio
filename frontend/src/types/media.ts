@@ -180,6 +180,13 @@ export interface TestSearchResult {
   message: string;
 }
 
+export interface PlannedQueries {
+  platform_seo_query: string;
+  packaging_templates_query: string;
+  instruction_approach_query?: string | null;
+  rationale: string;
+}
+
 export interface ResearchSource {
   title: string;
   url: string;
@@ -188,16 +195,22 @@ export interface ResearchSource {
 }
 
 export interface ResearchContext {
-  fresh_facts: string[];
-  winning_angles_and_hooks: string[];
-  trending_keywords: string[];
-  platform_best_practices: string[];
-  competitor_takeaways: string[];
+  playbook_mode?: string;
+  title_formulas: string[];
+  description_structure: string[];
+  hashtag_and_tag_strategy: string[];
+  hook_and_cta_patterns: string[];
+  things_to_avoid: string[];
+  competitor_structural_takeaways: string[];
   sources: ResearchSource[];
 }
 
-export interface WebResearchTelemetry {
-  search_provider_used: 'wigolo' | 'tavily' | 'off' | 'none' | string;
+export interface ResearchTelemetry {
+  cache_hit: boolean;
+  cache_expires_at?: string | null;
+  niche_bucket?: string | null;
+  search_provider_used: 'cache' | 'wigolo' | 'tavily' | 'off' | 'none' | string;
+  original_provider?: string | null;
   fallback_triggered: boolean;
   fallback_reason: string | null;
   queries_run: number;
@@ -213,11 +226,41 @@ export interface WebResearchTelemetry {
   };
 }
 
+export type WebResearchTelemetry = ResearchTelemetry;
+
 export interface WebResearchResponse {
   post_id: string;
   research_context: ResearchContext;
   planned_queries: string[];
-  telemetry: WebResearchTelemetry;
+  telemetry: ResearchTelemetry;
+}
+
+export interface ChapterItem {
+  timestamp: string;
+  title: string;
+}
+
+export interface EditableTargetDraft {
+  title: string;
+  caption: string;
+  hashtags: string[];
+  youtube_tags: string[];
+  pinned_comment: string;
+  thumbnail_text: string;
+  chapters: ChapterItem[];
+  alt_texts: string[];
+}
+
+export interface PipelineMediaAsset {
+  id: string;
+  filename: string;
+  mime_type: string;
+  width: number | null;
+  height: number | null;
+  duration_sec: number | null;
+  sort_order: number;
+  storage_provider: string;
+  preview_url: string;
 }
 
 export interface SEOTargetResult {
@@ -226,6 +269,11 @@ export interface SEOTargetResult {
   seo_score: number;
   passed: boolean;
   revision_count: number;
+  publish_status?: string;
+  external_post_id?: string | null;
+  published_url?: string | null;
+  error_message?: string | null;
+  published_at?: string | null;
   deterministic_violations: string[];
   critic_strengths: string[];
   critic_feedback: string[];
@@ -233,7 +281,12 @@ export interface SEOTargetResult {
   editor_fields: {
     title: string;
     caption: string;
-    hashtags: string;
+    hashtags: string[] | string;
+    youtube_tags?: string[];
+    pinned_comment?: string;
+    thumbnail_text?: string;
+    chapters?: ChapterItem[];
+    alt_texts?: string[];
   };
   telemetry: {
     llm_provider: string;
@@ -251,4 +304,122 @@ export interface SEOGenerateResponse {
   post_id: string;
   targets: Record<string, SEOTargetResult>;
   total_ms: number;
+}
+
+export type PipelineStatus =
+  | 'idle'
+  | 'running'
+  | 'awaiting_approval'
+  | 'approved'
+  | 'halted'
+  | 'error';
+
+export type PipelineStepKey =
+  | 'ingesting'
+  | 'researching'
+  | 'generating_seo'
+  | 'human_approval';
+
+export type PipelineStepStatus =
+  | 'pending'
+  | 'running'
+  | 'completed'
+  | 'skipped'
+  | 'halted'
+  | 'awaiting'
+  | 'error';
+
+export interface PipelineStepState {
+  status: PipelineStepStatus;
+  message: string;
+}
+
+export interface RecentPipelinePost {
+  id: string;
+  thread_id: string | null;
+  post_type: string;
+  status: string;
+  language: string;
+  created_at: string | null;
+  updated_at: string | null;
+  target_count: number;
+  preview_title: string;
+}
+
+export interface PipelineStartResponse {
+  post_id: string;
+  thread_id: string;
+  status: string;
+}
+
+export interface PipelineStateResponse {
+  post_id: string;
+  thread_id: string | null;
+  post_type: string;
+  language: string;
+  status: string;
+  user_instructions: string;
+  competitor_refs: string[];
+  is_interrupted: boolean;
+  interrupt_payload: Record<string, unknown> | null;
+  next_nodes: string[];
+  regeneration_count: number;
+  user_action_required: string | null;
+  content_brief: ContentBrief | null;
+  research_context: ResearchContext | null;
+  research_telemetry?: ResearchTelemetry | null;
+  targets: Record<string, SEOTargetResult>;
+  selected_placements: string[];
+  media_assets?: PipelineMediaAsset[];
+}
+
+export interface PipelineResumeResponse {
+  post_id: string;
+  thread_id: string;
+  status: string;
+  is_interrupted: boolean;
+  regeneration_count: number;
+  interrupt_payload: Record<string, unknown> | null;
+  targets: Record<string, SEOTargetResult>;
+}
+
+export type PublishVisibility = 'private' | 'unlisted' | 'public';
+
+export interface SocialAccountSummary {
+  id: string;
+  platform: string;
+  account_name: string;
+  account_handle: string;
+  external_account_id: string;
+  avatar_url: string | null;
+  is_active: boolean;
+  token_expires_at: string | null;
+  created_at: string | null;
+}
+
+export interface AccountsListResponse {
+  accounts: SocialAccountSummary[];
+  configured_providers: {
+    youtube: boolean;
+  };
+}
+
+export interface PublishTargetResult {
+  spec_key: string;
+  platform: string;
+  ok: boolean;
+  publish_status: string;
+  external_post_id: string | null;
+  published_url: string | null;
+  privacy_status?: string | null;
+  published_at?: string | null;
+  error_message: string | null;
+  retryable?: boolean;
+  error_code?: string | null;
+}
+
+export interface PublishPostResponse {
+  post_id: string;
+  post_status: string;
+  results: PublishTargetResult[];
 }

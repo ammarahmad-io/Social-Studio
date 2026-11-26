@@ -84,12 +84,14 @@
 
 ## 4. Database Schema (Neon PostgreSQL)
 
-### Currently Implemented (5 Tables)
+### Currently Implemented (7 Tables)
 1. **`social_accounts`**: Connected OAuth accounts (`platform`, `account_handle`, `external_account_id`, Fernet-encrypted access/refresh tokens, `token_expires_at`, unique constraint on `platform + external_account_id`).
 2. **`storage_settings`**: Singleton workspace storage config (`preferred_provider` `"local"|"r2"`, `auto_fallback_to_local`, R2 bucket/account ID, Fernet-encrypted R2 access/secret keys).
-3. **`media_assets`**: Uploaded files (`object_key`, `storage_provider`, `sort_order`, `mime_type`, `file_size_bytes`, `width`, `height`, `duration_sec`, `fps`, `upload_status`, `preflight_report` `JSONB`, `post_id`).
-4. **`posts`**: Master post/campaign record (`title`, `master_caption`, `post_type`, `status`, `scheduled_at`, `thread_id`, `language`, `content_brief` `JSONB`, `competitor_refs` `JSONB`).
-5. **`post_targets`**: Per-platform target rows (`post_id`, `social_account_id`, `spec_key`, `custom_caption`, `generated_metadata` `JSONB`, `seo_score`, `publish_status`, `external_post_id`, `published_url`, `error_message`).
+3. **`search_settings`**: Singleton Stage 3A web search config (`preferred_provider` `"wigolo"|"tavily"|"off"`, `auto_fallback`, `wigolo_base_url`, Fernet-encrypted Tavily API key & masked hint).
+4. **`seo_playbook_cache`**: 7-day Neon cache for Stage 3A Platform SEO & Packaging Playbooks keyed by normalized `(post_type, target_placements, niche_category)` (`planned_queries` `JSONB`, `playbook_data` `JSONB`, `search_provider_used`, `expires_at`).
+5. **`media_assets`**: Uploaded files (`object_key`, `storage_provider`, `sort_order`, `mime_type`, `file_size_bytes`, `width`, `height`, `duration_sec`, `fps`, `upload_status`, `preflight_report` `JSONB`, `post_id`).
+6. **`posts`**: Master post/campaign record (`title`, `master_caption`, `post_type`, `status`, `scheduled_at`, `thread_id`, `language`, `content_brief` `JSONB`, `competitor_refs` `JSONB`, `research_context` `JSONB`).
+7. **`post_targets`**: Per-platform target rows (`post_id`, `social_account_id`, `spec_key`, `custom_caption`, `generated_metadata` `JSONB`, `seo_score`, `publish_status`, `external_post_id`, `published_url`, `error_message`).
 
 ### Planned Additions
 - **Stage 3:** `competitor_cache` (24–48h YouTube outlier stats cache) and `swipe_files` (saved high-performing posts for LinkedIn/IG/TikTok/X).
@@ -141,31 +143,30 @@
 - Exposed `POST /api/ingest/video` and `POST /api/ingest/images` saving `Post.content_brief` in Neon, with `VideoIngestPanel` & `ImageIngestPanel` evaluation UIs and 12 mocked/CI-safe pytest tests.
 - *v1 Scope Note:* LinkedIn is **Image / Multi-Image Carousel only (up to 20 images)** for v1; **PDF Document** ingestion (`pdf_doc`) is deferred to **v1.1**.
 
-### Stage 3 — Competitor Research, SEO Strategist & Critic Loop ✅ *(100% Complete — Workflows 3A + 3B)*
-- **Workflow 3A (Web Research Layer):** Added `search_settings` table (Fernet-encrypted Tavily key + Wigolo Local REST), `Post.research_context`, `services/search_provider.py` (bidirectional auto-fallback), `api/search.py`, `graphs/research/web_research.py` (UTC-date-grounded Query Planner → Search/Fetch → Packaging-Only Research Synthesizer), `api/research.py`, `SearchSettingsDrawer.tsx`, and `ResearchPanel.tsx`.
-- **Workflow 3B (Spec-Driven SEO Strategist & Hybrid Critic):** Added `specs/outputs.py` (platform-specific Pydantic SEO schemas), `graphs/strategy.py` (deterministic Python checks for UTF-8 bytes, TikTok UTF-16 runes, X 280 chars, YouTube 500-char tags & ascending `00:00` chapters + Agnes rubric Critic capped at 2 revisions), `api/strategy.py` (`POST /api/strategy/generate` saving `PostTarget.generated_metadata` & `seo_score`), `SEOStrategyPanel.tsx` auto-populating the Per-Platform Editor, and 24 passing CI-safe pytest unit tests.
+### Stage 3 — Platform SEO Playbook, SEO Strategist & Critic Loop ✅ *(100% Complete — Workflows 3A + 3B)*
+- **Workflow 3A (SEO & Packaging Playbook + 7-Day Neon Cache):** Added `search_settings` table (Fernet-encrypted Tavily key + Wigolo Local REST), `seo_playbook_cache` table (7-day TTL cache in `services/playbook_cache.py` keyed by `post_type`, `target_placements`, and `niche_category` with `force_refresh` bypass), `Post.research_context`, `services/search_provider.py` (bidirectional auto-fallback), `api/search.py`, `graphs/research/web_research.py` (UTC-date-grounded Playbook Query Planner strictly forbidding topic fact searches → Search/Fetch → Packaging-Only Playbook Synthesizer returning `title_formulas`, `description_structure`, `hashtag_and_tag_strategy`, `hook_and_cta_patterns`, `things_to_avoid`, and `competitor_structural_takeaways`), `api/research.py`, `SearchSettingsDrawer.tsx`, and `ResearchPanel.tsx`.
+- **Workflow 3B (Spec-Driven SEO Strategist & Hybrid Critic):** Added `specs/outputs.py` (platform-specific Pydantic SEO schemas), `graphs/strategy.py` (strict **Content from `ContentBrief`/`user_instructions` vs. Packaging from Stage 3A Playbook** boundary, deterministic Python checks for UTF-8 bytes, TikTok UTF-16 runes, X 280 chars, YouTube 500-char tags & ascending `00:00` chapters + Agnes rubric Critic capped at 2 revisions), `api/strategy.py` (`POST /api/strategy/generate` saving `PostTarget.generated_metadata` & `seo_score`), `SEOStrategyPanel.tsx` auto-populating the Per-Platform Editor, and 28 passing CI-safe pytest unit tests.
 
-### Stage 4 — Durable Checkpointing, HITL Interrupts & FastAPI SSE *(Next)*
-- Assemble `graphs/parent.py` with `PostgresSaver` connected to Neon.
-- Add dedicated `human_approval` node using `interrupt(..., response_schema=...)`.
-- Build SSE endpoint (`GET /api/posts/{post_id}/stream` with `subgraphs=True`), state recovery endpoint (`GET /api/posts/{post_id}/state`), and resume endpoint (`POST /api/posts/{post_id}/resume` with `Command(resume=...)`).
-- **Exit Gate:** Start a job, stream events to `__interrupt__`, restart FastAPI, and resume cleanly from Neon without losing state.
+### Stage 4 — Durable Checkpointing, HITL Interrupts & FastAPI SSE ✅ *(100% Complete)*
+- Added `langgraph-checkpoint-postgres` + `psycopg-pool` and configured `LANGGRAPH_STRICT_MSGPACK=true` in `config.py` / `.env` (exported into `os.environ` before graph compilation for allowlisted msgpack deserialization).
+- Built `graphs/checkpointer.py` (`CheckpointerManager` running a Windows-safe synchronous Neon `PostgresSaver` backed by `psycopg_pool.ConnectionPool` with `autocommit=True`, `row_factory=dict_row`, `prepare_threshold=0`, wired into FastAPI `lifespan`).
+- Added JSON-safe `MasterPipelineState` in `graphs/state.py` and assembled `graphs/parent.py` (`ingest_node` → `research_node` → `strategy_node` → pure replay-safe `human_approval` node calling `interrupt(review_payload)` → conditional loop to `prepare_regeneration_node` or `finalize_approved_node`).
+- Built `api/pipeline.py` (`POST /api/pipeline/start`, non-blocking `GET /api/pipeline/{post_id}/stream` SSE, durable `GET /api/pipeline/{post_id}/state`, `GET /api/pipeline/posts`, and `POST /api/pipeline/{post_id}/resume` using `Command(resume=...)`).
+- Added `PipelineRunnerPanel.tsx` (one-click pipeline launch, 4-step live SSE progress stepper, HITL Approval Gate with Approve & Request AI Revisions) and `RecentJobsDrawer.tsx`, plus 6 CI-safe Stage 4 pytest tests (34 total passing tests).
 
-### Stage 5 — Adaptive React Approval Studio
-- Add `PipelineTracker.tsx` consuming FastAPI SSE live step messages.
-- Build split-screen `ApprovalStudio.tsx`:
-  - Left pane: Live platform preview (YouTube mobile title cut-off, LinkedIn 3-line "...see more" fold, 9:16 Reels/TikTok safe-zone) + Competitor Outliers drawer.
-  - Right pane: Schema-driven metadata editor with live byte/character/rune counters, clickable `00:00` chapters, tag chips, and Approve / Regenerate buttons.
-- Add job history dashboard to reopen any `awaiting_approval` post.
-- **Exit Gate:** Full browser run from drag-and-drop upload → live agent progress → editing generated SEO → approving into a mock publisher.
+### Stage 5 — Adaptive React Approval Studio ✅ *(100% Complete)*
+- **Backend Upgrades:** Added canonical 7-bucket niche normalization (`normalize_niche_bucket` in `services/playbook_cache.py`) for reliable 7-day playbook cache hits, storage-agnostic `GET /api/uploads/media/{asset_id}` (Range-capable `FileResponse` for local video seeking + `307` presigned redirect for R2), ordered `media_assets` in `GET /api/pipeline/{post_id}/state`, and clean split persistence of `hashtags` vs. `youtube_tags` (plus `chapters`, `pinned_comment`, `thumbnail_text`, `alt_texts`) in `specs/outputs.py` and `finalize_approved_node`.
+- **Frontend Split-Screen Approval Studio:** Added `lib/platformLimits.ts` (exact UTF-8 byte, TikTok UTF-16 rune, X weighted-char, and YouTube 500-char tag budget math), `ApprovalStudio.tsx`, `PlatformPreviewPane.tsx` (9:16 video mockups with toggleable safe-zone overlays, 16:9 YouTube Mobile/Desktop toggle with visual ~60-char mobile title cutoff, LinkedIn/IG/FB/X fold & carousel previews), `MetadataEditorPane.tsx` (split `#Hashtags` vs. YouTube Keyword Tags chips, clickable `00:00` video chapter seeking, ordered slide alt-texts), and `ContextInspectorDrawer.tsx`, plus 5 CI-safe Stage 5 pytest tests (39 total passing tests).
 
-### Stage 6 — OAuth & Live Multi-Platform Publishers
-- Implement `BasePublisher` (`upload_media`, `create_post`, `poll_status`) and encrypted OAuth flows.
-- Roll out adapters in order of lowest API friction:
-  1. **YouTube** (Long-Form + Shorts via resumable `videos.insert` + `thumbnails.set`).
-  2. **LinkedIn** (Personal profile via `/rest/posts`, Images/Videos/Documents/MultiImage APIs + 60-day token warning).
-  3. **Meta** (Instagram & Facebook Pages via R2 HTTPS URLs + container flow).
-  4. **TikTok** (`/creator_info/query` + `MEDIA_UPLOAD` inbox draft mode).
+### Stage 6 — OAuth & Live Multi-Platform Publishers *(Workflow 6A Complete · 6B/6C Next)*
+- **Workflow 6A (Core Publisher Engine + YouTube OAuth 2.0 & Resumable Upload) ✅:**
+  - Added `google-api-python-client`, `google-auth`, `google-auth-oauthlib`, and Google OAuth config (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `YOUTUBE_REDIRECT_URI`, `FRONTEND_URL`, `YOUTUBE_DEFAULT_CATEGORY_ID`).
+  - Hardened `SocialAccount` (`account_name`, `avatar_url`, `scopes`, `is_active`) and `PostTarget` migrations in `db/models.py` & `db/session.py` (keeping 7 ORM tables).
+  - Built `services/publishers/` (`BasePublisher`, `PublishResult`, `PublishError`, `YouTubePublisher`, `registry.py`) supporting Fernet-encrypted OAuth tokens, automatic 5-min pre-expiry token refresh, dual Local/R2 media streaming with guaranteed temp-file cleanup, resumable `videos.insert`, and non-retryable quota protection.
+  - Added `api/oauth.py` (`/api/oauth/accounts`, `/api/oauth/youtube/authorize`, `/api/oauth/youtube/callback`, `DELETE /api/oauth/accounts/{id}`) and `api/publish.py` (`POST /api/publish/{post_id}` enforcing the HITL approval gate with per-target receipts & retries).
+  - Built frontend `AccountsDrawer.tsx` (`Accounts (N) ⚙`) and `PublishPanel.tsx` (visibility selector, live receipt card with `Open on YouTube ↗`, per-target retry), plus 6 CI-safe Stage 6A pytest tests (46 total passing tests).
+- **Workflow 6B *(Next)*:** LinkedIn OAuth 2.0 & `/rest/posts` personal profile / multi-image carousel publisher + 60-day token warning.
+- **Workflow 6C *(Planned)*:** Meta (Instagram & Facebook Pages via R2 HTTPS URLs) & TikTok (`/creator_info/query` + `MEDIA_UPLOAD` inbox draft mode).
 - **v1.1 Upgrade:** Multi-platform **Repurpose Mode** using LangGraph `Send` to run ingestion once and fan out SEO generation + publishing to multiple `PostTarget` placements in parallel.
 
 ---

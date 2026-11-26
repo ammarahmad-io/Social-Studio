@@ -111,7 +111,7 @@ export function PlatformPreviewPane({
     const shortsTitleClipped = shortTitle.length > 60;
 
     return (
-      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+      <div className="space-y-3 rounded-[1.25rem] p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
@@ -238,7 +238,7 @@ export function PlatformPreviewPane({
       expandedFold || !isLongDesc ? draft.caption : `${draft.caption.slice(0, foldChars)}…`;
 
     return (
-      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+      <div className="space-y-3 rounded-[1.25rem] p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
             YouTube Long-Form · 16:9 Preview
@@ -359,7 +359,7 @@ export function PlatformPreviewPane({
     const displayCaption = isFolded ? `${draft.caption.slice(0, foldChars)}…` : draft.caption;
 
     return (
-      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+      <div className="space-y-3 rounded-[1.25rem] p-3">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
           LinkedIn Feed · Live Preview
         </h3>
@@ -464,7 +464,7 @@ export function PlatformPreviewPane({
       : 'Facebook Page · Live Preview';
 
   return (
-    <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+    <div className="space-y-3 rounded-[1.25rem] p-3">
       <div className="flex items-center justify-between">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
           {platformTitle}

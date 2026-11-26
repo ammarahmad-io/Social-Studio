@@ -25,15 +25,15 @@ export function ContextInspectorDrawer({
   const competitorTakeaways = researchContext?.competitor_structural_takeaways ?? [];
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/75 backdrop-blur-xs">
-      <div className="flex h-full w-full max-w-xl flex-col border-l border-slate-800 bg-slate-900 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex justify-end bg-[#120f26]/45 backdrop-blur-sm">
+      <div className="flex h-full w-full max-w-xl flex-col border-l border-white/10 bg-gradient-to-b from-[#1c1838] to-[#120f24] sm:rounded-l-[2rem] shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4">
           <div>
             <h2 className="text-base font-semibold text-white">
-              ContentBrief &amp; Stage 3A Playbook Inspector
+              Content brief &amp; research
             </h2>
             <p className="text-xs text-slate-400">
-              Ground-truth media facts (Stage 2) and packaging rules (Stage 3A).
+              What the AI understood about your media, and the platform playbook it followed.
             </p>
           </div>
           <button

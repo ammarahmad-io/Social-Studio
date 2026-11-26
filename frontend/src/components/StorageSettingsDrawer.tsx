@@ -151,10 +151,10 @@ export function StorageSettingsDrawer({ open, onClose }: Props) {
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end">
-      <button type="button" aria-label="Close" className="absolute inset-0 bg-black/60" onClick={onClose} />
+      <button type="button" aria-label="Close" className="absolute inset-0 bg-[#120f26]/45 backdrop-blur-sm" onClick={onClose} />
       <form
         onSubmit={handleSave}
-        className="relative z-50 flex h-full w-full max-w-md flex-col gap-5 overflow-y-auto border-l border-slate-800 bg-slate-900 p-6 shadow-2xl"
+        className="relative z-50 flex h-full w-full max-w-md flex-col gap-5 overflow-y-auto border-l border-white/10 bg-gradient-to-b from-[#1c1838] to-[#120f24] sm:rounded-l-[2rem] p-6 shadow-2xl"
       >
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold text-white">Storage Settings</h2>

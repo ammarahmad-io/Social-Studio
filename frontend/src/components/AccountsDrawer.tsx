@@ -40,15 +40,15 @@ export function AccountsDrawer({ open, onClose }: AccountsDrawerProps) {
       <button
         type="button"
         aria-label="Close"
-        className="absolute inset-0 bg-black/60 backdrop-blur-xs"
+        className="absolute inset-0 bg-[#120f26]/45 backdrop-blur-sm"
         onClick={onClose}
       />
-      <div className="relative z-50 flex h-full w-full max-w-md flex-col border-l border-slate-800 bg-slate-900 shadow-2xl">
+      <div className="relative z-50 flex h-full w-full max-w-md flex-col border-l border-white/10 bg-gradient-to-b from-[#1c1838] to-[#120f24] sm:rounded-l-[2rem] shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4">
           <div>
             <h2 className="text-base font-semibold text-white">Connected Accounts</h2>
             <p className="text-xs text-slate-400">
-              OAuth tokens are Fernet-encrypted at rest in Neon and auto-refreshed.
+              Link the channels you publish to. Tokens are encrypted and refreshed automatically.
             </p>
           </div>
           <button

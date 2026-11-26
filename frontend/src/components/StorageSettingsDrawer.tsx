@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { apiFetch } from '../lib/api';
 import { useStudioStore } from '../store/useStudioStore';
 import type { StorageProvider, TestR2Result } from '../types/media';
 
@@ -7,12 +8,31 @@ interface Props {
   onClose: () => void;
 }
 
+interface LocalUploadStats {
+  file_count: number;
+  total_bytes: number;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
 const inputClass =
   'w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none disabled:opacity-50';
 
 export function StorageSettingsDrawer({ open, onClose }: Props) {
-  const { storageSettings, storageLoading, storageError, saveStorageSettings, testR2Connection } =
-    useStudioStore();
+  const {
+    storageSettings,
+    storageLoading,
+    storageError,
+    saveStorageSettings,
+    testR2Connection,
+    setRestoredMediaAssets,
+  } = useStudioStore();
 
   const [provider, setProvider] = useState<StorageProvider>('local');
   const [autoFallback, setAutoFallback] = useState(true);
@@ -24,10 +44,25 @@ export function StorageSettingsDrawer({ open, onClose }: Props) {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestR2Result | null>(null);
   const [saved, setSaved] = useState(false);
+  const [localStats, setLocalStats] = useState<LocalUploadStats | null>(null);
+  const [clearingLocal, setClearingLocal] = useState(false);
+  const [cleanupMsg, setCleanupMsg] = useState<string | null>(null);
+
+  const loadLocalStats = async () => {
+    try {
+      const stats = await apiFetch<LocalUploadStats>('/api/uploads/local-stats');
+      setLocalStats(stats);
+    } catch {
+      /* ignore */
+    }
+  };
 
   // Re-seed the form from the server whenever the drawer opens
   useEffect(() => {
-    if (!open || !storageSettings) return;
+    if (!open) return;
+    setCleanupMsg(null);
+    void loadLocalStats();
+    if (!storageSettings) return;
     setProvider(storageSettings.preferred_provider);
     setAutoFallback(storageSettings.auto_fallback_to_local);
     setAccountId(storageSettings.r2_account_id ?? '');
@@ -38,6 +73,26 @@ export function StorageSettingsDrawer({ open, onClose }: Props) {
     setTestResult(null);
     setSaved(false);
   }, [open, storageSettings]);
+
+  const handleClearLocalUploads = async () => {
+    setClearingLocal(true);
+    setCleanupMsg(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; deleted_files: number; freed_bytes: number }>(
+        '/api/uploads/local-cleanup',
+        { method: 'DELETE' },
+      );
+      setCleanupMsg(
+        `Deleted ${res.deleted_files} file(s) from tmp_uploads/ (${formatBytes(res.freed_bytes)} freed).`,
+      );
+      setRestoredMediaAssets([]);
+      await loadLocalStats();
+    } catch (err) {
+      setCleanupMsg(err instanceof Error ? err.message : 'Failed to clear tmp_uploads/.');
+    } finally {
+      setClearingLocal(false);
+    }
+  };
 
   if (!open) return null;
 
@@ -169,6 +224,34 @@ export function StorageSettingsDrawer({ open, onClose }: Props) {
           />
           Auto-fallback to Local Host if R2 fails
         </label>
+
+        {/* Local Disk Cleanup Card (backend/tmp_uploads/) */}
+        <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-xs font-semibold text-white">Local Disk Cache (`tmp_uploads/`)</h3>
+              <p className="text-[11px] text-slate-400">
+                {localStats
+                  ? `${localStats.file_count} file(s) · ${formatBytes(localStats.total_bytes)} on disk`
+                  : 'Checking local disk usage…'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleClearLocalUploads()}
+              disabled={clearingLocal || (localStats?.file_count ?? 0) === 0}
+              className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {clearingLocal ? 'Clearing…' : 'Clear tmp_uploads'}
+            </button>
+          </div>
+          <p className="text-[11px] text-slate-500">
+            Deletes binary video/image files from backend disk to free space while keeping your saved Neon posts and SEO copy intact.
+          </p>
+          {cleanupMsg && (
+            <p className="text-xs text-emerald-300">{cleanupMsg}</p>
+          )}
+        </div>
 
         {storageError && <p className="text-sm text-rose-400">{storageError}</p>}
         {saved && !storageError && <p className="text-sm text-emerald-400">Settings saved.</p>}

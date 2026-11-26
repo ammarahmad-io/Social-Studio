@@ -2,6 +2,7 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -18,6 +19,7 @@ from app.services.storage import (
     get_active_storage_config,
     get_local_path,
     get_readable_source,
+    get_upload_root,
     local_upload_url,
 )
 from app.specs.registry import PLATFORM_SPECS_REGISTRY
@@ -278,6 +280,75 @@ def confirm_upload(payload: ConfirmUploadRequest, db: Session = Depends(get_db))
     db.commit()
 
     return {"status": "confirmed", "asset": _serialize_asset(asset), "preflight": report}
+
+
+@router.get("/local-stats")
+def get_local_upload_stats() -> Dict[str, Any]:
+    """Return file count and disk size currently stored in backend/tmp_uploads/."""
+    root = get_upload_root()
+    file_count = 0
+    total_bytes = 0
+    for path in root.rglob("*"):
+        if path.is_file():
+            try:
+                total_bytes += path.stat().st_size
+                file_count += 1
+            except OSError:
+                continue
+    return {"file_count": file_count, "total_bytes": total_bytes}
+
+
+@router.delete("/local-cleanup")
+def clear_local_uploads() -> Dict[str, Any]:
+    """Delete all binary files inside backend/tmp_uploads/ to free local disk space.
+
+    Preserves Neon Post records, ContentBrief, ResearchContext, and approved SEO copy.
+    """
+    root = get_upload_root()
+    deleted_files = 0
+    freed_bytes = 0
+    for path in list(root.rglob("*")):
+        if path.is_file():
+            try:
+                size = path.stat().st_size
+                path.unlink(missing_ok=True)
+                deleted_files += 1
+                freed_bytes += size
+            except OSError:
+                continue
+    return {
+        "ok": True,
+        "deleted_files": deleted_files,
+        "freed_bytes": freed_bytes,
+    }
+
+
+@router.get("/media/{asset_id}")
+def stream_media_preview(asset_id: uuid.UUID, db: Session = Depends(get_db)):
+    """Storage-agnostic media preview (Range-capable FileResponse for local, 307 presigned URL for R2)."""
+    asset = _get_asset(db, asset_id)
+
+    if asset.storage_provider == "local":
+        try:
+            file_path = get_local_path(asset.object_key)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not file_path.exists() or not file_path.is_file():
+            raise HTTPException(
+                status_code=404, detail="Local media file not found on disk."
+            )
+        return FileResponse(
+            path=str(file_path),
+            media_type=asset.mime_type,
+            filename=asset.original_filename,
+        )
+
+    storage_cfg = get_active_storage_config(db)
+    try:
+        signed_url = get_readable_source(asset, storage_cfg)
+    except StorageUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return RedirectResponse(url=signed_url, status_code=307)
 
 
 @router.delete("/{asset_id}")

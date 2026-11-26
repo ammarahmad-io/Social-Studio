@@ -1,20 +1,27 @@
-"""Stage 3 (Workflow 3A) automated pytest suite: 6 fast, mocked/CI-safe tests."""
+"""Stage 3 (Workflow 3A) automated pytest suite: fast, mocked/CI-safe tests."""
 
-from types import SimpleNamespace
+import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 from unittest.mock import MagicMock
 
 import httpx
 import pytest
 
+from app.api.research import WebResearchRequest, execute_web_research
 from app.api.search import (
     SearchSettingsUpdate,
     read_search_settings,
     update_search_settings,
 )
-from app.db.models import SearchSetting
-from app.graphs.research.web_research import run_web_research
+from app.db.models import Post, SEOPlaybookCache, SearchSetting
+from app.graphs.research.web_research import (
+    build_query_planner_system_prompt,
+    build_synthesizer_system_prompt,
+    run_web_research,
+)
 from app.graphs.state import PlannedQueries, ResearchContext, ResearchSource
+from app.services import playbook_cache as pc
 from app.services import search_provider as sp
 from app.services.storage import decrypt_secret, encrypt_secret
 
@@ -247,6 +254,7 @@ def test_web_research_graph_end_to_end(monkeypatch: pytest.MonkeyPatch) -> None:
         "core_thesis": "Anthropic launched one-click Claude desktop app installation for creators.",
         "niche_category": "AI & Developer Tools",
         "target_audience": "AI Builders",
+        "tone": "Direct and energetic",
         "candidate_keywords": ["claude desktop", "ai app builder"],
         "key_points": ["Install web apps directly from Claude desktop"],
     }
@@ -258,10 +266,10 @@ def test_web_research_graph_end_to_end(monkeypatch: pytest.MonkeyPatch) -> None:
         llm_calls.append(schema.__name__)
         if schema is PlannedQueries:
             return PlannedQueries(
-                topic_query="Anthropic Claude desktop install app beta",
-                platform_angle_query="YouTube Shorts AI tool demo hooks",
-                instruction_query=None,
-                rationale="Verify official naming and top Shorts hooks.",
+                platform_seo_query="YouTube Shorts title description hashtags SEO 2026",
+                packaging_templates_query="AI tech tools high CTR YouTube title formulas",
+                instruction_approach_query=None,
+                rationale="Target current Shorts packaging and high-CTR AI niche title formulas.",
             ), {
                 "llm_provider": "agnes",
                 "llm_model": "agnes-3.0-flash",
@@ -270,16 +278,18 @@ def test_web_research_graph_end_to_end(monkeypatch: pytest.MonkeyPatch) -> None:
                 "latency_ms": 95,
             }
         return ResearchContext(
-            fresh_facts=["Anthropic introduced Claude Desktop 'Install as app' beta in 2026."],
-            winning_angles_and_hooks=["Show the 1-click install live in the first 3 seconds."],
-            trending_keywords=["#Claude Desktop App", "AI app builder", "one click install"],
-            platform_best_practices=["Keep YouTube Shorts title punchy under 60 chars."],
-            competitor_takeaways=["Competitor opened directly with the installed app running."],
+            playbook_mode="seo_packaging",
+            title_formulas=["[Tool] Now Does [Result] in [Timeframe]"],
+            description_structure=["Place primary keyword + outcome in line 1 before the fold."],
+            hashtag_and_tag_strategy=["Use 2-3 focused hashtags at the bottom (#Shorts + 2 niche tags)."],
+            hook_and_cta_patterns=["Pin a single-question comment asking viewers what they would build."],
+            things_to_avoid=["Avoid stuffing 15+ hashtags or clickbait claims not shown in the video."],
+            competitor_structural_takeaways=["Should be cleared when no competitor URLs were fetched."],
             sources=[
                 ResearchSource(
-                    title="Anthropic Release Notes",
-                    url="https://docs.anthropic.com/release",
-                    snippet="One-click app installs now in beta.",
+                    title="YouTube Shorts SEO Packaging Guide 2026",
+                    url="https://creators.example.com/shorts-seo-2026",
+                    snippet="Keep Shorts titles under 55 chars and use 2-3 relevant hashtags.",
                     provider="wigolo",
                 )
             ],
@@ -303,9 +313,9 @@ def test_web_research_graph_end_to_end(monkeypatch: pytest.MonkeyPatch) -> None:
             "fallback_reason": None,
             "hits": [
                 {
-                    "title": "Anthropic Release Notes",
-                    "url": "https://docs.anthropic.com/release",
-                    "snippet": "One-click app installs now in beta.",
+                    "title": "YouTube Shorts SEO Packaging Guide 2026",
+                    "url": "https://creators.example.com/shorts-seo-2026",
+                    "snippet": "Keep Shorts titles under 55 chars and use 2-3 relevant hashtags.",
                     "score": 0.95,
                     "query": queries[0],
                     "provider": "wigolo",
@@ -322,16 +332,19 @@ def test_web_research_graph_end_to_end(monkeypatch: pytest.MonkeyPatch) -> None:
         search_cfg=active_cfg,
         target_placements=["youtube_shorts"],
         language="english",
+        post_type="short_video",
     )
 
     assert llm_calls == ["PlannedQueries", "ResearchContext"]
     assert res_active["search_provider_used"] == "wigolo"
     assert len(res_active["planned_queries"]) == 2
     ctx = res_active["research_context"]
-    assert len(ctx["fresh_facts"]) == 1
-    # Ensure '#' was stripped from trending_keywords
-    assert "Claude Desktop App" in ctx["trending_keywords"]
-    assert all(not kw.startswith("#") for kw in ctx["trending_keywords"])
+    assert ctx["playbook_mode"] == "seo_packaging"
+    assert len(ctx["title_formulas"]) == 1
+    assert len(ctx["hashtag_and_tag_strategy"]) == 1
+    assert len(ctx["things_to_avoid"]) == 1
+    # Guard ensures competitor_structural_takeaways stays empty when no URLs were fetched
+    assert ctx["competitor_structural_takeaways"] == []
 
     # --- Case B: Search 'off' skips ALL LLM calls (0 tokens) ---
     llm_spy = MagicMock()
@@ -349,4 +362,225 @@ def test_web_research_graph_end_to_end(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert llm_spy.call_count == 0
     assert res_off["search_provider_used"] == "off"
-    assert res_off["research_context"]["fresh_facts"] == []
+    assert res_off["research_context"]["title_formulas"] == []
+
+
+# --------------------------------------------------------------------------- #
+# 7. Query Planner Prompt Prohibits Topic Fact-Searching & Targets Current-Year SEO
+# --------------------------------------------------------------------------- #
+def test_query_planner_prohibits_topic_fact_search_and_targets_seo_packaging() -> None:
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    current_year = today[:4]
+    planner_prompt = build_query_planner_system_prompt()
+    synth_prompt = build_synthesizer_system_prompt()
+
+    assert today in planner_prompt
+    assert current_year in planner_prompt
+    assert "NEVER search for news, release dates" in planner_prompt
+    assert "titles, descriptions, captions" in planner_prompt
+    assert "platform_seo_query" in planner_prompt
+    assert "packaging_templates_query" in planner_prompt
+
+    assert today in synth_prompt
+    assert "NEVER include filming" in synth_prompt
+    assert "NEVER include external subject-matter facts" in synth_prompt
+
+
+# --------------------------------------------------------------------------- #
+# 8. 7-Day Playbook Cache Hit Returns 0 Web Calls & 0 LLM Tokens
+# --------------------------------------------------------------------------- #
+def test_playbook_cache_hit_returns_zero_search_and_zero_llm_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Verify deterministic cache key normalization regardless of placement order or niche casing
+    key_a = pc.build_playbook_cache_key(
+        "short_video", ["youtube_shorts", "instagram_reels"], "AI & Developer Tools"
+    )
+    key_b = pc.build_playbook_cache_key(
+        "SHORT_VIDEO", ["instagram_reels", "youtube_shorts", "youtube_shorts"], "  ai   developer tools "
+    )
+    assert key_a == key_b
+
+    post_id = uuid.uuid4()
+    post_row = Post(
+        id=post_id,
+        post_type="short_video",
+        language="english",
+        content_brief={"niche_category": "AI & Developer Tools", "core_thesis": "Demo video."},
+    )
+    expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+    cached_playbook = ResearchContext(
+        playbook_mode="seo_packaging",
+        title_formulas=["How to [Outcome] Without [Friction]"],
+        description_structure=["Front-load main keyword in first 125 chars."],
+        hashtag_and_tag_strategy=["2-3 niche hashtags at end of description."],
+        hook_and_cta_patterns=["Ask a binary question in the pinned comment."],
+        things_to_avoid=["Avoid >5 hashtags on YouTube Shorts."],
+        competitor_structural_takeaways=[],
+        sources=[
+            ResearchSource(
+                title="Shorts SEO 2026",
+                url="https://example.com/shorts-seo",
+                snippet="Use 2-3 focused hashtags.",
+                provider="wigolo",
+            )
+        ],
+    ).model_dump()
+
+    cached_row = SEOPlaybookCache(
+        cache_key=key_a,
+        post_type="short_video",
+        target_placements=["instagram_reels", "youtube_shorts"],
+        niche_category="AI & Developer Tools",
+        planned_queries={
+            "platform_seo_query": "YouTube Shorts Instagram Reels SEO 2026",
+            "packaging_templates_query": "AI tools high CTR short title formulas",
+            "queries": [
+                "YouTube Shorts Instagram Reels SEO 2026",
+                "AI tools high CTR short title formulas",
+            ],
+        },
+        playbook_data=cached_playbook,
+        search_provider_used="wigolo",
+        expires_at=expires_at,
+    )
+
+    class _MockSession:
+        def __init__(self) -> None:
+            self.committed = False
+
+        def get(self, model: Any, pk: Any) -> Any:
+            return post_row if pk == post_id else None
+
+        def commit(self) -> None:
+            self.committed = True
+
+    fake_db = _MockSession()
+    search_cfg = SearchSetting(preferred_provider="wigolo", auto_fallback=True)
+    run_research_spy = MagicMock(side_effect=AssertionError("Should NOT call live web research on cache hit"))
+
+    monkeypatch.setattr("app.api.research.get_active_search_config", lambda db: search_cfg)
+    monkeypatch.setattr("app.api.research.get_cached_playbook", lambda db, key: cached_row if key == key_a else None)
+    monkeypatch.setattr("app.api.research.run_web_research", run_research_spy)
+
+    resp = execute_web_research(
+        WebResearchRequest(
+            post_id=post_id,
+            target_placements=["youtube_shorts", "instagram_reels"],
+            competitor_refs=[],
+            force_refresh=False,
+        ),
+        db=fake_db,  # type: ignore[arg-type]
+    )
+
+    assert run_research_spy.call_count == 0
+    assert fake_db.committed is True
+    assert post_row.research_context == cached_playbook
+    assert resp["research_context"]["title_formulas"] == ["How to [Outcome] Without [Friction]"]
+    assert len(resp["planned_queries"]) == 2
+    tel = resp["telemetry"]
+    assert tel["cache_hit"] is True
+    assert tel["cache_expires_at"] == expires_at.isoformat()
+    assert tel["search_provider_used"] == "cache"
+    assert tel["original_provider"] == "wigolo"
+    assert tel["queries_run"] == 0
+    assert tel["sources_found"] == 1
+    assert tel["urls_fetched"] == 0
+    assert tel["llm_provider"] == "cache"
+    assert tel["llm_model"] == "cached_playbook"
+
+
+# --------------------------------------------------------------------------- #
+# 9. Cache Bypass: force_refresh=True & Non-Empty competitor_refs Invoke Live Research
+# --------------------------------------------------------------------------- #
+def test_playbook_cache_bypass_on_force_refresh_and_competitor_refs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    post_id = uuid.uuid4()
+    post_row = Post(
+        id=post_id,
+        post_type="short_video",
+        language="english",
+        content_brief={"niche_category": "SaaS Marketing", "core_thesis": "Landing page teardown."},
+    )
+
+    class _MockSession:
+        def get(self, model: Any, pk: Any) -> Any:
+            return post_row if pk == post_id else None
+
+        def commit(self) -> None:
+            pass
+
+    fake_db = _MockSession()
+    search_cfg = SearchSetting(preferred_provider="wigolo", auto_fallback=True)
+    get_cache_spy = MagicMock(side_effect=AssertionError("Cache lookup should be skipped when bypassed"))
+
+    live_ctx = ResearchContext(
+        playbook_mode="seo_packaging",
+        title_formulas=["[Mistake] Costing You [Metric]"],
+        description_structure=["3-line above-the-fold summary + CTA."],
+        hashtag_and_tag_strategy=["2 topic hashtags max."],
+        hook_and_cta_patterns=["Lead with contrarian statement."],
+        things_to_avoid=["Avoid generic #fyp tags."],
+        competitor_structural_takeaways=["Competitor opens with 5-word numbered hook."],
+        sources=[],
+    ).model_dump()
+
+    live_research_spy = MagicMock(
+        return_value={
+            "research_context": live_ctx,
+            "planned_queries": ["LinkedIn post structure SEO 2026"],
+            "planned_queries_obj": {
+                "platform_seo_query": "LinkedIn post structure SEO 2026",
+                "packaging_templates_query": "SaaS marketing LinkedIn hook formulas",
+                "instruction_approach_query": None,
+                "rationale": "Live refresh.",
+            },
+            "search_provider_used": "wigolo",
+            "fallback_triggered": False,
+            "fallback_reason": None,
+            "raw_hits": [],
+            "fetched_refs": [],
+            "llm_telemetry": {"llm_provider": "agnes", "llm_model": "agnes-3.0-flash"},
+            "timings_ms": {"total_ms": 320},
+        }
+    )
+    expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+    upsert_spy = MagicMock(return_value=SEOPlaybookCache(expires_at=expires_at))
+
+    monkeypatch.setattr("app.api.research.get_active_search_config", lambda db: search_cfg)
+    monkeypatch.setattr("app.api.research.get_cached_playbook", get_cache_spy)
+    monkeypatch.setattr("app.api.research.run_web_research", live_research_spy)
+    monkeypatch.setattr("app.api.research.upsert_cached_playbook", upsert_spy)
+
+    # Case A: force_refresh=True bypasses cache read AND refreshes cache entry
+    resp_force = execute_web_research(
+        WebResearchRequest(
+            post_id=post_id,
+            target_placements=["linkedin_post"],
+            competitor_refs=[],
+            force_refresh=True,
+        ),
+        db=fake_db,  # type: ignore[arg-type]
+    )
+    assert get_cache_spy.call_count == 0
+    assert live_research_spy.call_count == 1
+    assert upsert_spy.call_count == 1
+    assert resp_force["telemetry"]["cache_hit"] is False
+    assert resp_force["telemetry"]["cache_expires_at"] == expires_at.isoformat()
+
+    # Case B: non-empty competitor_refs bypasses cache read AND does NOT overwrite shared cache
+    resp_refs = execute_web_research(
+        WebResearchRequest(
+            post_id=post_id,
+            target_placements=["linkedin_post"],
+            competitor_refs=["https://example.com/top-post"],
+            force_refresh=False,
+        ),
+        db=fake_db,  # type: ignore[arg-type]
+    )
+    assert get_cache_spy.call_count == 0
+    assert live_research_spy.call_count == 2
+    assert upsert_spy.call_count == 1  # unchanged! custom ref run is not cached globally
+    assert resp_refs["telemetry"]["cache_hit"] is False
+    assert resp_refs["telemetry"]["cache_expires_at"] is None

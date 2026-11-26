@@ -57,3 +57,52 @@ def init_db() -> None:
                 "research_context JSONB"
             )
         )
+        # Stage 6A: idempotent column migrations for social_accounts & post_targets
+        conn.execute(
+            text(
+                "ALTER TABLE social_accounts ADD COLUMN IF NOT EXISTS "
+                "account_name VARCHAR(255)"
+            )
+        )
+        conn.execute(
+            text(
+                "ALTER TABLE social_accounts ADD COLUMN IF NOT EXISTS "
+                "avatar_url TEXT"
+            )
+        )
+        conn.execute(
+            text(
+                "ALTER TABLE social_accounts ADD COLUMN IF NOT EXISTS "
+                "scopes JSONB"
+            )
+        )
+        conn.execute(
+            text(
+                "ALTER TABLE social_accounts ADD COLUMN IF NOT EXISTS "
+                "is_active BOOLEAN NOT NULL DEFAULT TRUE"
+            )
+        )
+        conn.execute(
+            text(
+                "ALTER TABLE post_targets ADD COLUMN IF NOT EXISTS "
+                "external_post_id VARCHAR(255)"
+            )
+        )
+        conn.execute(
+            text(
+                "ALTER TABLE post_targets ADD COLUMN IF NOT EXISTS "
+                "published_url TEXT"
+            )
+        )
+        conn.execute(
+            text(
+                "ALTER TABLE post_targets ADD COLUMN IF NOT EXISTS "
+                "error_message TEXT"
+            )
+        )
+        conn.execute(
+            text(
+                "ALTER TABLE post_targets ADD COLUMN IF NOT EXISTS "
+                "published_at TIMESTAMPTZ"
+            )
+        )

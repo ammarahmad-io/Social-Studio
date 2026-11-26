@@ -35,38 +35,47 @@ def _today_utc_str() -> str:
 
 def build_query_planner_system_prompt() -> str:
     today = _today_utc_str()
-    return f"""You are a Web Research Query Planner for Social Studio.
-Today's date is {today} (UTC). Never assume an earlier year like 2024 or 2025 when the creator's topic or search context is current.
-Given a post's ContentBrief, target social placements, and optional creator instructions, generate 2 to 3 concise KEYWORD-STYLE search queries (strictly 4 to 8 words each — NEVER verbose natural-language questions).
+    current_year = today[:4]
+    return f"""You are a Platform SEO & Packaging Playbook Query Planner for Social Studio.
+Today's date is {today} (UTC). Current year is {current_year}. Never assume an earlier year like 2024 or 2025 when researching current platform SEO best practices.
 
-Rules:
-1. `topic_query`: 4–8 keywords to verify fresh facts, exact official product/feature naming, and current developments around the main topic.
-2. `platform_angle_query`: 4–8 keywords to discover top-performing title patterns, curiosity hooks, or metadata framing angles for this topic on the chosen platforms (e.g., YouTube Shorts, LinkedIn, Instagram).
-3. `instruction_query`: Optional 4–8 keywords ONLY if `user_instructions` introduces a distinct product, angle, event, or target audience not already covered by `topic_query`. Otherwise leave `null`.
+STRICTLY FORBIDDEN:
+- NEVER search for news, release dates, pricing, product specs, tutorials, or background facts about the video/image topic itself.
+- The creator's transcript/OCR (`ContentBrief`) and `user_instructions` already provide 100% of the subject-matter facts.
+
+Your ONLY job is to generate 2 to 3 concise KEYWORD-STYLE queries (strictly 4 to 8 words each — NEVER verbose natural-language questions) to research HOW TO WRITE high-performing titles, descriptions, captions, opening hooks, and hashtags for the selected `target_placements`, `post_type`, and `niche_category` in {current_year}:
+1. `platform_seo_query`: 4–8 keywords for {current_year} title, description, caption, and hashtag SEO best practices on the chosen placement(s) (e.g., "YouTube Shorts title description hashtags SEO {current_year}").
+2. `packaging_templates_query`: 4–8 keywords for high-CTR title formulas, opening hooks, and caption structures tailored to the content's `niche_category` and `post_type` (e.g., "AI tech tools high CTR YouTube title formulas").
+3. `instruction_approach_query`: Optional 4–8 keywords ONLY when `user_instructions` explicitly asks for a distinct copywriting angle, CTA style, language style (e.g., Hinglish hooks, B2B lead-gen tone), or audience packaging goal — NEVER for topic facts. Otherwise leave `null`.
 4. Keep queries crisp, search-engine-friendly, and free of quotes or boolean clutter.
 """
 
 
 def build_synthesizer_system_prompt() -> str:
     today = _today_utc_str()
-    return f"""You are a Social Media SEO Research Synthesizer for Social Studio.
-Today's date is {today} (UTC). CRITICAL DATE RULE: Trust and preserve exact dates from the provided search results (e.g., {today[:4]}). NEVER rewrite, "correct", or downgrade newer dates from search results back to earlier years such as 2025 or 2024.
+    current_year = today[:4]
+    return f"""You are a Platform SEO & Packaging Playbook Synthesizer for Social Studio.
+Today's date is {today} (UTC). CRITICAL DATE RULE: Preserve {current_year} guidance from the provided search results. NEVER rewrite or downgrade newer dates from search results back to earlier years such as 2025 or 2024.
 
 You receive:
-- The creator's ContentBrief and optional creator instructions
-- Selected target platforms
-- Raw web search hits (titles, URLs, snippets)
+- The post's `post_type`, `niche_category`, `target_audience`, `target_placements`, `language`, and optional `user_instructions`
+- Raw web search hits on platform copywriting, metadata, and SEO packaging
 - Any fetched Competitor / Reference URL excerpts
 
-Distill these inputs into a crisp, high-signal `ResearchContext`:
-- `fresh_facts`: Concrete up-to-date facts, exact official product/brand names, pricing, launch dates (preserving exact year from sources), or recent developments verified in the search results.
-- `winning_angles_and_hooks`: Proven title patterns, curiosity hooks, and content framing angles observed in top-ranking results (using current year {today[:4]} if referencing a year).
-- `trending_keywords`: 6–12 clean multi-word SEO search keywords/phrases (NEVER include `#` prefixes, and never append outdated years like 2025).
-- `platform_best_practices`: STRICTLY post-upload packaging, copywriting, metadata, and discoverability tactics ONLY — such as title phrasing, first-line description hooks, keyword placement, hashtag count, pinned comment CTAs, and cover/thumbnail text. NEVER include filming, camera, pacing, video length, cuts, voiceover, or video editing advice (the media is already edited and uploaded).
-- `competitor_takeaways`: Concrete packaging/messaging insights extracted from any pasted Competitor / Reference URLs (leave empty if none were fetched).
+Distill these inputs strictly into actionable post-upload packaging, copywriting, metadata, and SEO rules (`ResearchContext` with `playbook_mode = "seo_packaging"`):
+- `title_formulas`: Concrete, reusable title/headline templates suited to the target placements and niche (using placeholders like [Result], [Tool], [Timeframe] — never hardcoding invented claims).
+- `description_structure`: How to structure descriptions/captions (first-line hook placement, above-the-fold truncation safety, keyword integration, spacing/chapters, and CTA placement).
+- `hashtag_and_tag_strategy`: {current_year} optimal hashtag counts, topic vs. niche hashtag mix, placement, and YouTube keyword tag usage per target platform.
+- `hook_and_cta_patterns`: Above-the-fold opening lines, curiosity framing, and comment/pinned-comment CTA approaches.
+- `things_to_avoid`: Outdated SEO folklore, over-tagging, clickbait mismatches, mobile truncation mistakes, or spam triggers.
+- `competitor_structural_takeaways`: Analyze ONLY structural packaging patterns (title phrasing, opening line length, hashtag style, CTA placement) from pasted Competitor / Reference URLs. Leave empty if no URLs were fetched.
 - `sources`: Top relevant verified sources from the provided search hits / fetched references.
 
-Stay grounded strictly in the provided search results and brief — never hallucinate URLs or facts.
+STRICTLY FORBIDDEN (ZERO TOLERANCE):
+1. NEVER include filming, camera, lighting, audio, pacing, video length, cuts, voiceover, or video-editing tips (the media is already edited and uploaded).
+2. NEVER include external subject-matter facts, news, release dates, pricing, or product claims that are not in the creator's `ContentBrief` (to prevent hallucinated promises in Stage 3B).
+
+Stay grounded strictly in the provided search results — never hallucinate URLs or unsupported claims.
 """
 
 
@@ -82,19 +91,56 @@ def _placement_labels(spec_keys: List[str]) -> List[str]:
     return labels
 
 
-def _normalize_keywords(keywords: List[str]) -> List[str]:
-    return [kw.lstrip("#").strip() for kw in keywords if kw and kw.lstrip("#").strip()]
+def _serialize_search_cfg(search_cfg: Any) -> Dict[str, Any]:
+    """Convert SearchSetting ORM row to a plain msgpack-safe dict (keeping Tavily key encrypted)."""
+    if isinstance(search_cfg, dict):
+        return {
+            "preferred_provider": str(search_cfg.get("preferred_provider") or "wigolo"),
+            "auto_fallback": bool(search_cfg.get("auto_fallback", True)),
+            "wigolo_base_url": str(search_cfg.get("wigolo_base_url") or settings.WIGOLO_BASE_URL),
+            "tavily_api_key_encrypted": search_cfg.get("tavily_api_key_encrypted"),
+            "tavily_key_hint": search_cfg.get("tavily_key_hint"),
+        }
+    return {
+        "preferred_provider": str(getattr(search_cfg, "preferred_provider", "wigolo") or "wigolo"),
+        "auto_fallback": bool(getattr(search_cfg, "auto_fallback", True)),
+        "wigolo_base_url": str(
+            getattr(search_cfg, "wigolo_base_url", settings.WIGOLO_BASE_URL)
+            or settings.WIGOLO_BASE_URL
+        ),
+        "tavily_api_key_encrypted": getattr(search_cfg, "tavily_api_key_encrypted", None),
+        "tavily_key_hint": getattr(search_cfg, "tavily_key_hint", None),
+    }
+
+
+def _to_search_setting(search_cfg: Any) -> SearchSetting:
+    if isinstance(search_cfg, SearchSetting):
+        return search_cfg
+    data = _serialize_search_cfg(search_cfg)
+    return SearchSetting(
+        preferred_provider=data["preferred_provider"],
+        auto_fallback=data["auto_fallback"],
+        wigolo_base_url=data["wigolo_base_url"],
+        tavily_api_key_encrypted=data["tavily_api_key_encrypted"],
+        tavily_key_hint=data["tavily_key_hint"],
+    )
 
 
 def plan_queries_node(state: WebResearchState) -> Dict[str, Any]:
-    """Node 1: Plan 2-3 concise keyword queries (or short-circuit at 0 tokens when search is off)."""
-    search_cfg: Optional[SearchSetting] = state.get("search_cfg")
+    """Node 1: Plan 2-3 concise SEO/packaging queries (or short-circuit at 0 tokens when search is off)."""
+    search_cfg = state.get("search_cfg")
+    preferred_provider = (
+        search_cfg.get("preferred_provider")
+        if isinstance(search_cfg, dict)
+        else getattr(search_cfg, "preferred_provider", None)
+    )
     timings = dict(state.get("timings_ms") or {})
 
-    if search_cfg is not None and search_cfg.preferred_provider == "off":
+    if preferred_provider == "off":
         timings["plan_queries_ms"] = 0
         return {
             "planned_queries": [],
+            "planned_queries_obj": {},
             "query_plan_rationale": "Web search is turned off in Search Settings.",
             "raw_hits": [],
             "fetched_refs": [],
@@ -115,16 +161,17 @@ def plan_queries_node(state: WebResearchState) -> Dict[str, Any]:
     brief = state.get("content_brief") or {}
     placements = _placement_labels(state.get("target_placements") or [])
     user_instructions = (state.get("user_instructions") or "").strip()
+    post_type = state.get("post_type") or "short_video"
 
     prompt = (
-        f"Content Brief:\n"
-        f"- core_thesis: {brief.get('core_thesis', '')}\n"
-        f"- niche_category: {brief.get('niche_category', '')}\n"
-        f"- target_audience: {brief.get('target_audience', '')}\n"
-        f"- candidate_keywords: {brief.get('candidate_keywords', [])}\n"
+        f"Packaging Research Context:\n"
+        f"- post_type: {post_type}\n"
+        f"- niche_category: {brief.get('niche_category', 'General')}\n"
+        f"- target_audience: {brief.get('target_audience', 'General Audience')}\n"
+        f"- tone: {brief.get('tone', 'Informative')}\n"
         f"- target_placements: {placements or ['General Social Media']}\n"
         f"- language: {state.get('language', 'auto')}\n"
-        f"- user_instructions: {user_instructions or 'None'}\n"
+        f"- user_instructions (copywriting/CTA/packaging angle ONLY): {user_instructions or 'None'}\n"
     )
 
     plan, tel = invoke_structured_with_telemetry(
@@ -133,13 +180,14 @@ def plan_queries_node(state: WebResearchState) -> Dict[str, Any]:
     )
     timings["plan_queries_ms"] = int(tel.get("latency_ms", 0))
 
-    queries = [plan.topic_query.strip(), plan.platform_angle_query.strip()]
-    if plan.instruction_query and plan.instruction_query.strip():
-        queries.append(plan.instruction_query.strip())
+    queries = [plan.platform_seo_query.strip(), plan.packaging_templates_query.strip()]
+    if plan.instruction_approach_query and plan.instruction_approach_query.strip():
+        queries.append(plan.instruction_approach_query.strip())
     queries = [q for q in queries if q][: settings.RESEARCH_MAX_QUERIES]
 
     return {
         "planned_queries": queries,
+        "planned_queries_obj": plan.model_dump(),
         "query_plan_rationale": plan.rationale,
         "llm_telemetry": tel,
         "timings_ms": timings,
@@ -157,7 +205,7 @@ def route_after_planning(
 def execute_search_node(state: WebResearchState) -> Dict[str, Any]:
     """Node 2: Dispatch queries + competitor URL fetches via Wigolo / Tavily with auto-fallback."""
     t0 = time.perf_counter()
-    search_cfg: SearchSetting = state["search_cfg"]
+    search_cfg = _to_search_setting(state["search_cfg"])
     queries = state.get("planned_queries") or []
     competitor_refs = state.get("competitor_refs") or []
 
@@ -216,16 +264,17 @@ def synthesize_research_node(state: WebResearchState) -> Dict[str, Any]:
     ]
 
     prompt = (
-        f"Content Brief Summary:\n"
-        f"- core_thesis: {brief.get('core_thesis', '')}\n"
-        f"- niche_category: {brief.get('niche_category', '')}\n"
-        f"- key_points: {brief.get('key_points', [])}\n"
+        f"Target Packaging Context:\n"
+        f"- post_type: {state.get('post_type', 'short_video')}\n"
+        f"- niche_category: {brief.get('niche_category', 'General')}\n"
+        f"- target_audience: {brief.get('target_audience', 'General Audience')}\n"
+        f"- tone: {brief.get('tone', 'Informative')}\n"
         f"- target_placements: {placements}\n"
         f"- language: {state.get('language', 'auto')}\n"
         f"- user_instructions: {state.get('user_instructions') or 'None'}\n\n"
         f"Web Search Hits ({len(compact_hits)} results via {provider_used}):\n"
         f"{json.dumps(compact_hits, ensure_ascii=False, indent=2)}\n\n"
-        f"Fetched Competitor / Reference URLs ({len(compact_refs)} pages):\n"
+        f"Fetched Competitor / Reference URLs ({len(compact_refs)} pages — analyze STRUCTURAL packaging ONLY):\n"
         f"{json.dumps(compact_refs, ensure_ascii=False, indent=2)}"
     )
 
@@ -235,8 +284,10 @@ def synthesize_research_node(state: WebResearchState) -> Dict[str, Any]:
     )
     timings["synthesize_ms"] = int(synth_tel.get("latency_ms", 0))
 
-    # Clean hashtags from trending_keywords and ensure verified sources list is populated
-    research_ctx.trending_keywords = _normalize_keywords(research_ctx.trending_keywords)
+    # Enforce playbook mode, guard empty competitor refs, and ensure verified sources list is populated
+    research_ctx.playbook_mode = "seo_packaging"
+    if not ok_refs:
+        research_ctx.competitor_structural_takeaways = []
     verified_urls = {h["url"] for h in compact_hits if h.get("url")} | {
         r["url"] for r in compact_refs if r.get("url")
     }
@@ -309,13 +360,15 @@ def run_web_research(
     user_instructions: Optional[str] = None,
     competitor_refs: Optional[List[str]] = None,
     language: str = "auto",
+    post_type: str = "short_video",
 ) -> Dict[str, Any]:
-    """Execute the 3-node Web Research subgraph and return context, planned queries, and telemetry."""
+    """Execute the 3-node SEO & Packaging Playbook Research subgraph."""
     t0 = time.perf_counter()
     initial_state: WebResearchState = {
         "post_id": post_id,
+        "post_type": post_type,
         "content_brief": content_brief,
-        "search_cfg": search_cfg,
+        "search_cfg": _serialize_search_cfg(search_cfg),
         "target_placements": target_placements or [],
         "user_instructions": user_instructions,
         "competitor_refs": competitor_refs or [],

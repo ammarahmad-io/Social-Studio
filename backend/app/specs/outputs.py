@@ -1,7 +1,12 @@
 """Stage 3 (Workflow 3B): Platform-Specific Pydantic SEO Output Schemas."""
 
+import re
 from typing import Any, Dict, List, Optional, Type
 from pydantic import BaseModel, Field
+
+_CHAPTER_LINE_RE = re.compile(
+    r"(?m)^\s*((?:\d{1,2}:)?\d{1,2}:\d{2})\s*[-–—|]?\s*(.+?)\s*$"
+)
 
 
 class YouTubeLongSEOOutput(BaseModel):
@@ -146,21 +151,144 @@ def get_output_schema_for_spec(spec_key: str) -> Type[BaseModel]:
     return SPEC_TO_OUTPUT_SCHEMA.get(spec_key, InstagramSEOOutput)
 
 
-def normalize_to_editor_fields(spec_key: str, metadata: Dict[str, Any]) -> Dict[str, str]:
-    """Map any platform's structured SEO output into the Studio editor's {title, caption, hashtags}."""
-    title = str(metadata.get("title") or "").strip()
-    caption = str(metadata.get("description") or metadata.get("caption") or "").strip()
-
-    raw_hashtags = metadata.get("hashtags") or []
-    cleaned_tags: List[str] = []
-    for tag in raw_hashtags:
+def _clean_hashtags(raw: Any) -> List[str]:
+    if isinstance(raw, str):
+        items = raw.replace(",", " ").split()
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        items = []
+    cleaned: List[str] = []
+    seen = set()
+    for tag in items:
         t = str(tag).strip().replace(" ", "")
         if not t:
             continue
-        cleaned_tags.append(t if t.startswith("#") else f"#{t}")
+        formatted = t if t.startswith("#") else f"#{t}"
+        key = formatted.lower()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(formatted)
+    return cleaned
+
+
+def _clean_youtube_tags(raw: Any) -> List[str]:
+    if isinstance(raw, str):
+        items = [part.strip() for part in raw.split(",")]
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        items = []
+    cleaned: List[str] = []
+    seen = set()
+    for tag in items:
+        t = str(tag).strip().lstrip("#").strip()
+        if not t:
+            continue
+        key = t.lower()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(t)
+    return cleaned
+
+
+def _extract_chapters(
+    metadata: Dict[str, Any],
+    caption: str,
+    content_brief: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, str]]:
+    raw_chapters = metadata.get("chapters")
+    if isinstance(raw_chapters, list) and raw_chapters:
+        out: List[Dict[str, str]] = []
+        for ch in raw_chapters:
+            if isinstance(ch, dict) and ch.get("timestamp"):
+                out.append(
+                    {
+                        "timestamp": str(ch.get("timestamp", "")).strip(),
+                        "title": str(ch.get("title", "")).strip(),
+                    }
+                )
+        if out:
+            return out
+
+    # Parse chronological timestamp lines embedded in caption/description
+    parsed: List[Dict[str, str]] = []
+    for match in _CHAPTER_LINE_RE.finditer(caption or ""):
+        ts, title = match.group(1).strip(), match.group(2).strip()
+        if ts and title:
+            parsed.append({"timestamp": ts, "title": title})
+    if parsed:
+        return parsed
+
+    # Fallback to ContentBrief chapters when available
+    if isinstance(content_brief, dict) and isinstance(content_brief.get("chapters"), list):
+        return [
+            {
+                "timestamp": str(ch.get("timestamp", "")).strip(),
+                "title": str(ch.get("title", "")).strip(),
+            }
+            for ch in content_brief["chapters"]
+            if isinstance(ch, dict) and ch.get("timestamp")
+        ]
+    return []
+
+
+def normalize_to_editor_fields(
+    spec_key: str,
+    metadata: Dict[str, Any],
+    content_brief: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Map any platform's structured SEO output into clean split editor fields."""
+    meta = metadata if isinstance(metadata, dict) else {}
+    title = str(meta.get("title") or "").strip()
+    caption = str(meta.get("description") or meta.get("caption") or "").strip()
+    hashtags = _clean_hashtags(meta.get("hashtags"))
+
+    is_youtube = spec_key in ("youtube_long", "youtube_shorts")
+    youtube_tags = (
+        _clean_youtube_tags(
+            meta.get("youtube_tags") if "youtube_tags" in meta else meta.get("tags")
+        )
+        if is_youtube
+        else []
+    )
+
+    pinned_comment = str(
+        meta.get("pinned_comment") or meta.get("first_comment") or ""
+    ).strip()
+
+    thumb_ideas = meta.get("thumbnail_text_ideas")
+    first_thumb_idea = (
+        str(thumb_ideas[0]).strip()
+        if isinstance(thumb_ideas, list) and thumb_ideas
+        else ""
+    )
+    thumbnail_text = str(
+        meta.get("thumbnail_text")
+        or meta.get("cover_text_idea")
+        or first_thumb_idea
+        or ""
+    ).strip()
+
+    chapters = _extract_chapters(meta, caption, content_brief=content_brief) if is_youtube else []
+
+    raw_alts = meta.get("alt_texts")
+    if isinstance(raw_alts, list) and raw_alts:
+        alt_texts = [str(a).strip() for a in raw_alts]
+    elif meta.get("alt_text"):
+        alt_texts = [str(meta["alt_text"]).strip()]
+    elif isinstance(content_brief, dict) and isinstance(content_brief.get("alt_texts"), list):
+        alt_texts = [str(a).strip() for a in content_brief["alt_texts"]]
+    else:
+        alt_texts = []
 
     return {
         "title": title,
         "caption": caption,
-        "hashtags": " ".join(cleaned_tags),
+        "hashtags": hashtags,
+        "youtube_tags": youtube_tags,
+        "pinned_comment": pinned_comment,
+        "thumbnail_text": thumbnail_text,
+        "chapters": chapters,
+        "alt_texts": alt_texts,
     }

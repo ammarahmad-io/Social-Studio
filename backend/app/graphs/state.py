@@ -143,22 +143,22 @@ class ImageIngestionState(TypedDict, total=False):
 
 
 # --------------------------------------------------------------------------- #
-# Stage 3 — Workflow 3A: Web Research Schemas & State
+# Stage 3 — Workflow 3A: SEO & Packaging Playbook Research Schemas & State
 # --------------------------------------------------------------------------- #
 class PlannedQueries(BaseModel):
-    topic_query: str = Field(
+    platform_seo_query: str = Field(
         ...,
-        description="Concise 4-8 word keyword search query for fresh facts, official naming, and current context",
+        description="Concise 4-8 word query for current-year title, description, caption, and hashtag best practices for the selected placement(s)",
     )
-    platform_angle_query: str = Field(
+    packaging_templates_query: str = Field(
         ...,
-        description="Concise 4-8 word keyword query for high-performing titles, hooks, or post structures on selected platforms",
+        description="Concise 4-8 word query for high-CTR title formulas, opening hooks, and caption structures for the content's niche_category and post_type",
     )
-    instruction_query: Optional[str] = Field(
+    instruction_approach_query: Optional[str] = Field(
         default=None,
-        description="Optional concise 4-8 word keyword query only when user_instructions adds a distinct angle, product, or audience",
+        description="Optional 4-8 word query ONLY when user_instructions specifies a distinct copywriting angle, CTA style, language style, or audience packaging goal (NEVER for topic facts)",
     )
-    rationale: str = Field(..., description="Brief explanation of why these search queries were chosen")
+    rationale: str = Field(..., description="Brief explanation of why these packaging research queries were chosen")
 
 
 class ResearchSource(BaseModel):
@@ -169,25 +169,33 @@ class ResearchSource(BaseModel):
 
 
 class ResearchContext(BaseModel):
-    fresh_facts: List[str] = Field(
-        default_factory=list,
-        description="Up-to-date facts, exact official product names, or developments found online",
+    playbook_mode: str = Field(
+        default="seo_packaging",
+        description="Playbook mode identifier ('seo_packaging')",
     )
-    winning_angles_and_hooks: List[str] = Field(
+    title_formulas: List[str] = Field(
         default_factory=list,
-        description="Proven title patterns, curiosity hooks, and framing angles observed in search results",
+        description="Concrete, reusable title/headline templates suited to the target placements and niche",
     )
-    trending_keywords: List[str] = Field(
+    description_structure: List[str] = Field(
         default_factory=list,
-        description="Clean multi-word SEO keywords/phrases (NO # prefixes)",
+        description="How to structure descriptions/captions: first-line hook placement, keyword integration, spacing/chapters, and CTA placement",
     )
-    platform_best_practices: List[str] = Field(
+    hashtag_and_tag_strategy: List[str] = Field(
         default_factory=list,
-        description="Post-upload packaging, copywriting, metadata, and discoverability tactics only (no filming/editing advice)",
+        description="Current-year optimal hashtag counts, topic vs. niche hashtag mix, placement, and tag usage per target platform",
     )
-    competitor_takeaways: List[str] = Field(
+    hook_and_cta_patterns: List[str] = Field(
         default_factory=list,
-        description="Insights extracted from any pasted Competitor / Reference URLs",
+        description="Above-the-fold opening lines, curiosity framing, and comment/pinned-comment CTA approaches",
+    )
+    things_to_avoid: List[str] = Field(
+        default_factory=list,
+        description="Outdated folklore, over-tagging, clickbait mismatches, truncation mistakes, or spam triggers",
+    )
+    competitor_structural_takeaways: List[str] = Field(
+        default_factory=list,
+        description="Structural/packaging patterns only from any pasted Competitor / Reference URLs (empty if no URLs were pasted)",
     )
     sources: List[ResearchSource] = Field(default_factory=list)
 
@@ -195,15 +203,17 @@ class ResearchContext(BaseModel):
 class WebResearchState(TypedDict, total=False):
     # Inputs
     post_id: str
+    post_type: str
     content_brief: Dict[str, Any]
     user_instructions: Optional[str]
     competitor_refs: List[str]
     target_placements: List[str]
     language: str
-    search_cfg: Any  # SearchSetting instance passed at runtime
+    search_cfg: Dict[str, Any]  # Plain JSON/msgpack-safe SearchSetting snapshot
 
     # Working fields
     planned_queries: List[str]
+    planned_queries_obj: Dict[str, Any]
     query_plan_rationale: str
     raw_hits: List[Dict[str, Any]]
     fetched_refs: List[Dict[str, Any]]
@@ -215,3 +225,39 @@ class WebResearchState(TypedDict, total=False):
     fallback_reason: Optional[str]
     llm_telemetry: Dict[str, Any]
     timings_ms: Dict[str, int]
+
+
+# --------------------------------------------------------------------------- #
+# Stage 4: Unified Master Pipeline State (100% JSON / Strict-Msgpack Safe)
+# --------------------------------------------------------------------------- #
+class MasterPipelineState(TypedDict, total=False):
+    # Inputs (strictly primitives / dicts / lists — no UUID, Path, or ORM instances)
+    post_id: str
+    thread_id: str
+    asset_ids: List[str]
+    post_type: str
+    target_placements: List[str]
+    language: str
+    user_instructions: str
+    competitor_refs: List[str]
+    force_refresh_playbook: bool
+    skip_ingestion: bool
+
+    # Pipeline outputs
+    ingestion_verdict: str
+    ingestion_reason: Optional[str]
+    user_action_required: Optional[str]
+    content_brief: Optional[Dict[str, Any]]
+    ingestion_telemetry: Dict[str, Any]
+    planned_queries: Optional[Dict[str, Any]]
+    research_context: Optional[Dict[str, Any]]
+    research_telemetry: Dict[str, Any]
+    generated_targets: Dict[str, Dict[str, Any]]
+    strategy_telemetry: Dict[str, Any]
+
+    # HITL & control fields
+    pipeline_halted: bool
+    regeneration_count: int
+    regeneration_feedback: Optional[str]
+    approval_decision: Optional[Dict[str, Any]]
+    final_status: str

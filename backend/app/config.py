@@ -69,11 +69,22 @@ class Settings(BaseSettings):
     RESEARCH_MAX_QUERIES: int = 3
     RESEARCH_MAX_RESULTS_PER_QUERY: int = 5
     RESEARCH_MAX_REFERENCE_URLS: int = 3
+    PLAYBOOK_CACHE_TTL_DAYS: int = 7
+
+    # Stage 4: LangGraph Checkpointer Security & Observability
+    LANGGRAPH_STRICT_MSGPACK: bool = True
 
     # Optional LangSmith observability
     LANGSMITH_TRACING: bool = False
     LANGSMITH_API_KEY: str | None = None
     LANGSMITH_PROJECT: str = "social-studio"
+
+    # Stage 6A: YouTube OAuth 2.0 & Resumable Publishing
+    GOOGLE_CLIENT_ID: str | None = None
+    GOOGLE_CLIENT_SECRET: str | None = None
+    YOUTUBE_REDIRECT_URI: str = "http://localhost:8000/api/oauth/youtube/callback"
+    FRONTEND_URL: str = "http://localhost:5173"
+    YOUTUBE_DEFAULT_CATEGORY_ID: str = "22"
 
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",
@@ -91,7 +102,7 @@ class Settings(BaseSettings):
                 return "postgresql+psycopg://" + value[len(prefix):]
         return value
 
-    @field_validator("BACKEND_PUBLIC_URL", "AGNES_BASE_URL", "WIGOLO_BASE_URL")
+    @field_validator("BACKEND_PUBLIC_URL", "AGNES_BASE_URL", "WIGOLO_BASE_URL", "FRONTEND_URL")
     @classmethod
     def _strip_trailing_slash(cls, value: str) -> str:
         return value.rstrip("/")
@@ -107,6 +118,8 @@ class Settings(BaseSettings):
         "GROQ_API_KEY",
         "TAVILY_API_KEY",
         "LANGSMITH_API_KEY",
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_CLIENT_SECRET",
         mode="before",
     )
     @classmethod
@@ -144,8 +157,11 @@ def get_settings() -> Settings:
 
 settings = get_settings()
 
-# Export LangSmith tracing variables into os.environ so LangChain/LangGraph's
-# automatic tracer detects them immediately at startup.
+# Export LangGraph strict msgpack security flag & LangSmith tracing variables
+# into os.environ at startup BEFORE any LangGraph graph is compiled.
+if settings.LANGGRAPH_STRICT_MSGPACK:
+    os.environ["LANGGRAPH_STRICT_MSGPACK"] = "true"
+
 if settings.LANGSMITH_TRACING and settings.LANGSMITH_API_KEY:
     os.environ["LANGSMITH_TRACING"] = "true"
     os.environ["LANGSMITH_API_KEY"] = settings.LANGSMITH_API_KEY

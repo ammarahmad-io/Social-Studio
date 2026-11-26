@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../lib/api';
-import { useStudioStore, type PlatformDraft } from '../store/useStudioStore';
-import type { SEOGenerateResponse, SEOTargetResult } from '../types/media';
+import { targetToDraft, useStudioStore } from '../store/useStudioStore';
+import type { EditableTargetDraft, SEOGenerateResponse, SEOTargetResult } from '../types/media';
 
 function ScoreBadge({ score, passed }: { score: number; passed: boolean }) {
   const color =
@@ -178,14 +178,10 @@ export function SEOStrategyPanel() {
       });
       setResult(data);
 
-      // Automatically populate the Per-Platform Copy & SEO Output editor below
-      const draftsToApply: Record<string, PlatformDraft> = {};
+      // Automatically populate the Per-Platform Copy & SEO Output editor & Approval Studio
+      const draftsToApply: Record<string, EditableTargetDraft> = {};
       for (const [specKey, target] of Object.entries(data.targets)) {
-        draftsToApply[specKey] = {
-          title: target.editor_fields.title || '',
-          caption: target.editor_fields.caption || '',
-          hashtags: target.editor_fields.hashtags || '',
-        };
+        draftsToApply[specKey] = targetToDraft(target);
       }
       applyGeneratedDrafts(draftsToApply);
     } catch (err) {

@@ -260,3 +260,88 @@ def test_strategy_graph_caps_at_two_revisions(monkeypatch: pytest.MonkeyPatch) -
     assert strategist_calls["count"] == 3
     assert final_state["revision_count"] == 2
     assert final_state["passed"] is False
+
+
+# --------------------------------------------------------------------------- #
+# 7. Strategist & Critic Enforce Content vs. Packaging Boundary & Playbook Fields
+# --------------------------------------------------------------------------- #
+def test_strategist_enforces_content_vs_packaging_boundary_and_consumes_playbook(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured_messages: dict[str, list[str]] = {}
+
+    def _mock_llm(schema: Any, messages: List[Any]) -> Any:
+        captured_messages[schema.__name__] = [str(m.content) for m in messages]
+        if schema is YouTubeShortsSEOOutput:
+            return YouTubeShortsSEOOutput(
+                title="Build Native Apps in 1 Click With Claude Desktop",
+                description="One-click native Mac & Windows desktop apps inside Claude Desktop.",
+                tags=["Claude desktop app", "Install as app"],
+                hashtags=["#ClaudeAI", "#Shorts"],
+                pinned_comment="What desktop app would you build first?",
+                hook_rationale="Follows title_formulas while keeping facts 100% grounded in ContentBrief.",
+            ), {
+                "llm_provider": "agnes",
+                "llm_model": "agnes-3.0-flash",
+                "fallback_triggered": False,
+                "fallback_reason": None,
+                "latency_ms": 90,
+            }
+        return CriticVerdict(
+            seo_score=94,
+            passed=True,
+            strengths=["Strictly grounded in ContentBrief", "Followed 2-hashtag playbook rule"],
+            feedback=[],
+        ), {
+            "llm_provider": "agnes",
+            "llm_model": "agnes-3.0-flash",
+            "fallback_triggered": False,
+            "fallback_reason": None,
+            "latency_ms": 70,
+        }
+
+    monkeypatch.setattr("app.graphs.strategy.invoke_structured_with_telemetry", _mock_llm)
+
+    playbook = {
+        "playbook_mode": "seo_packaging",
+        "title_formulas": ["Build [Outcome] in 1 Click With [Tool]"],
+        "description_structure": ["Lead with 1-line summary above the mobile fold."],
+        "hashtag_and_tag_strategy": ["Use 2-3 focused hashtags max (#Shorts + 1-2 topic tags)."],
+        "hook_and_cta_patterns": ["Pin a single-question CTA comment."],
+        "things_to_avoid": ["Do not stuff 10+ hashtags or invent unverified pricing."],
+        "competitor_structural_takeaways": [],
+    }
+
+    final_state = run_seo_strategy_for_placement(
+        post_id="post-seo-boundary",
+        spec_key="youtube_shorts",
+        content_brief=_base_brief(),
+        research_context=playbook,
+        language="english",
+    )
+
+    assert final_state["passed"] is True
+    strat_sys, strat_user = captured_messages["YouTubeShortsSEOOutput"]
+    critic_sys, critic_user = captured_messages["CriticVerdict"]
+
+    # Boundary instructions present in both Strategist and Critic system prompts
+    assert "STRICT CONTENT vs. PACKAGING BOUNDARY" in strat_sys
+    assert "100% from `ContentBrief` and `user_instructions`" in strat_sys
+    assert "SEO & Packaging Playbook" in strat_sys
+    assert "NEVER copy internal `ContentBrief` metadata labels" in strat_sys
+    assert "Match hashtag intent strictly to the actual format" in strat_sys
+    assert "STRICT CONTENT vs. PACKAGING BOUNDARY" in critic_sys
+    assert "things_to_avoid" in critic_sys
+    assert "robotic metadata leakage" in critic_sys
+
+    # Playbook fields injected into Strategist and Critic user prompts
+    for field_name in (
+        "title_formulas",
+        "description_structure",
+        "hashtag_and_tag_strategy",
+        "things_to_avoid",
+    ):
+        assert field_name in strat_user
+        assert field_name in critic_user
+    assert "Build [Outcome] in 1 Click With [Tool]" in strat_user
+    assert "Do not stuff 10+ hashtags" in strat_user

@@ -33,11 +33,15 @@ class SocialAccount(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     platform: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    account_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     account_handle: Mapped[str] = mapped_column(String(255), nullable=False)
     external_account_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    avatar_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     access_token_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     refresh_token_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     token_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    scopes: Mapped[Optional[List[str]]] = mapped_column(JSONB, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -72,6 +76,23 @@ class SearchSetting(Base):
     tavily_api_key_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     tavily_key_hint: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SEOPlaybookCache(Base):
+    """7-day Neon cache for Stage 3A Platform SEO & Packaging Playbooks."""
+
+    __tablename__ = "seo_playbook_cache"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    cache_key: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    post_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_placements: Mapped[List[str]] = mapped_column(JSONB, nullable=False)
+    niche_category: Mapped[str] = mapped_column(String(128), nullable=False)
+    planned_queries: Mapped[Dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    playbook_data: Mapped[Dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    search_provider_used: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class MediaAsset(Base):

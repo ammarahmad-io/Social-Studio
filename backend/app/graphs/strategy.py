@@ -50,7 +50,7 @@ class SEOStrategyState(TypedDict, total=False):
     # Outputs & telemetry
     seo_score: int
     passed: bool
-    editor_fields: Dict[str, str]
+    editor_fields: Dict[str, Any]
     llm_telemetry: Dict[str, Any]
     timings_ms: Dict[str, int]
 
@@ -173,12 +173,30 @@ def run_deterministic_checks(
 
 
 # --------------------------------------------------------------------------- #
-# Prompts
+# Prompts & Playbook Extraction
 # --------------------------------------------------------------------------- #
+def _extract_packaging_playbook(research_context: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Read Stage 3A SEO & Packaging Playbook fields safely (backward-compatible with legacy JSON)."""
+    rc = research_context if isinstance(research_context, dict) else {}
+    return {
+        "playbook_mode": rc.get("playbook_mode", "seo_packaging"),
+        "title_formulas": list(rc.get("title_formulas") or rc.get("winning_angles_and_hooks") or []),
+        "description_structure": list(
+            rc.get("description_structure") or rc.get("platform_best_practices") or []
+        ),
+        "hashtag_and_tag_strategy": list(rc.get("hashtag_and_tag_strategy") or []),
+        "hook_and_cta_patterns": list(rc.get("hook_and_cta_patterns") or []),
+        "things_to_avoid": list(rc.get("things_to_avoid") or []),
+        "competitor_structural_takeaways": list(
+            rc.get("competitor_structural_takeaways") or rc.get("competitor_takeaways") or []
+        ),
+    }
+
+
 def _build_strategist_system_prompt(spec: PlatformPlacementSpec) -> str:
     today = _today_utc()
     return f"""You are the Spec-Driven Social Media SEO Strategist for Social Studio.
-Today's date is {today} (UTC). CRITICAL DATE RULE: Never rewrite or downgrade dates from the research context back to earlier years like 2025 or 2024. If referencing the current year, use {today[:4]}.
+Today's date is {today} (UTC). CRITICAL DATE RULE: Never downgrade dates from the brief or playbook back to earlier years like 2025 or 2024. If referencing the current year, use {today[:4]}.
 
 Target Placement Rules (STRICT HARD LIMITS from registry.py):
 - Platform: {spec.platform} ({spec.label})
@@ -187,11 +205,16 @@ Target Placement Rules (STRICT HARD LIMITS from registry.py):
 - Max Hashtags: {spec.max_hashtags} (all hashtags MUST start with '#' and have ZERO spaces, e.g. #ClaudeAI)
 - YouTube Keyword Tags (if applicable): total combined length <= 500 chars, NO '#' prefix.
 
+STRICT CONTENT vs. PACKAGING BOUNDARY (NON-NEGOTIABLE):
+- WHAT YOU SAY (Facts, claims, product names, features, numbers, stories): Must come 100% from `ContentBrief` and `user_instructions`. NEVER invent or import external facts, benchmarks, prices, or features that are not in the media or user instructions.
+- HOW YOU PACKAGE IT (Title structure, first-line hook layout, description formatting, hashtag count/style, CTA format): Follow the Stage 3A SEO & Packaging Playbook (`ResearchContext` fields: `title_formulas`, `description_structure`, `hashtag_and_tag_strategy`, `hook_and_cta_patterns`, `competitor_structural_takeaways`) and strictly avoid everything listed in `things_to_avoid`.
+
 Packaging & Copywriting Rules:
 - Focus 100% on post-upload copy, titles, descriptions, hooks, discoverability, and CTA packaging.
+- Write like a real human creator; NEVER copy internal `ContentBrief` metadata labels (such as `target_audience`, `niche_category`, or `tone`) verbatim into the title, description, or caption (e.g., never write "This breakdown is for AI tool users, developers, and tech-savvy pros...").
+- Match hashtag intent strictly to the actual format of the media (e.g., only use `#AITutorial`, `#Tutorial`, or `#HowTo` when the media actually walks through a step-by-step tutorial, never on a short feature announcement or hot take).
 - Honor the creator's `user_instructions` (promo codes, links, tone, mentions) if provided.
 - Match the requested language (`english`, `hinglish` natural Roman Hindi-English mix, or `auto` matching the brief).
-- Ground product/feature names and fresh details strictly in `ContentBrief` + `ResearchContext` (never hallucinate features).
 - For `youtube_long`, include chronological `00:00` chapters inside the description when chapters exist in `ContentBrief`.
 - For `x_post`, keep the main `caption` strictly <= 280 characters total.
 """
@@ -202,15 +225,21 @@ def _build_critic_system_prompt(spec: PlatformPlacementSpec) -> str:
     return f"""You are the Social Media SEO Critic for Social Studio.
 Today's date is {today} (UTC).
 
+STRICT CONTENT vs. PACKAGING BOUNDARY (ENFORCE STRICTLY):
+- WHAT IS SAID (Facts, claims, product names, features, numbers, stories): Must come 100% from `ContentBrief` and `user_instructions`. Penalize heavily any claim, feature, metric, or promise not supported by `ContentBrief` or `user_instructions`.
+- HOW IT IS PACKAGED (Title structure, first-line hook layout, description formatting, hashtag count/style, CTA format): Must follow the Stage 3A SEO & Packaging Playbook (`title_formulas`, `description_structure`, `hashtag_and_tag_strategy`, `hook_and_cta_patterns`) and avoid everything in `things_to_avoid`. Penalize any violation of the packaging guidelines (e.g., hashtag stuffing when the playbook recommends 1-3 focused hashtags, buried hooks, or clickbait mismatches).
+
 Score the generated {spec.label} SEO draft on a 0-100 rubric:
-- Hook strength & scroll-stopping curiosity (30 pts)
-- Search discoverability & keyword integration from ResearchContext/ContentBrief (25 pts)
-- Platform-native formatting & readability (25 pts)
-- Factual accuracy, exact official naming, and adherence to creator instructions (20 pts)
+- Hook strength & title/packaging alignment with SEO & Packaging Playbook (30 pts)
+- Search discoverability, keyword integration from ContentBrief, & hashtag/tag strategy adherence (25 pts)
+- Platform-native formatting, description structure, & avoidance of `things_to_avoid` (25 pts)
+- Strict factual grounding in ContentBrief + user_instructions (zero invented claims) (20 pts)
 
 Rules:
 - If `deterministic_violations` is non-empty, you MUST set `passed = False` and include clear instructions to fix every violation.
-- If there are ZERO deterministic violations and the draft scores >= 80 with strong packaging, set `passed = True`.
+- If the draft invents unsupported claims not present in `ContentBrief`/`user_instructions` OR violates key Stage 3A playbook rules (such as `things_to_avoid` or hashtag strategy), deduct points and give concrete fix instructions.
+- Penalize robotic metadata leakage (echoing `ContentBrief.target_audience` or `niche_category` verbatim in captions) and mismatched format hashtags (e.g., `#Tutorial` on a quick announcement/hot take).
+- If there are ZERO deterministic violations and the draft scores >= 80 with strong, factually grounded packaging, set `passed = True`.
 - Never give filming or video-editing advice — evaluate copy, metadata, and packaging ONLY.
 """
 
@@ -240,11 +269,14 @@ def strategist_node(state: SEOStrategyState) -> Dict[str, Any]:
             "Fix EVERY hard limit violation and address the critic feedback strictly."
         )
 
+    playbook = _extract_packaging_playbook(state.get("research_context"))
     user_prompt = (
         f"Language: {state.get('language', 'auto')}\n"
-        f"Creator Instructions: {state.get('user_instructions') or 'None'}\n\n"
-        f"ContentBrief:\n{json.dumps(state.get('content_brief') or {}, ensure_ascii=False, indent=2)}\n\n"
-        f"ResearchContext:\n{json.dumps(state.get('research_context') or {}, ensure_ascii=False, indent=2)}"
+        f"Creator Instructions (Ground Truth for User Preferences/Claims): {state.get('user_instructions') or 'None'}\n\n"
+        f"ContentBrief (ONLY source of subject facts, claims, features, numbers, and stories):\n"
+        f"{json.dumps(state.get('content_brief') or {}, ensure_ascii=False, indent=2)}\n\n"
+        f"Stage 3A SEO & Packaging Playbook (HOW to package — title formulas, structure, hashtags, hooks, things to avoid):\n"
+        f"{json.dumps(playbook, ensure_ascii=False, indent=2)}"
         f"{revision_section}"
     )
 
@@ -269,7 +301,9 @@ def strategist_node(state: SEOStrategyState) -> Dict[str, Any]:
 
     return {
         "draft_metadata": draft_dict,
-        "editor_fields": normalize_to_editor_fields(spec_key, draft_dict),
+        "editor_fields": normalize_to_editor_fields(
+            spec_key, draft_dict, content_brief=state.get("content_brief")
+        ),
         "llm_telemetry": merged_tel,
         "timings_ms": timings,
     }
@@ -289,14 +323,21 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
     )
 
     # 2. LLM Rubric Scoring
+    brief = state.get("content_brief") or {}
+    playbook = _extract_packaging_playbook(state.get("research_context"))
     critic_prompt = (
         f"Placement: {spec.label} ({spec_key})\n"
         f"Language: {state.get('language', 'auto')}\n"
         f"Creator Instructions: {state.get('user_instructions') or 'None'}\n"
         f"Deterministic Hard-Limit Violations ({len(violations)}): {json.dumps(violations, ensure_ascii=False)}\n\n"
         f"Draft SEO Package:\n{json.dumps(draft_dict, ensure_ascii=False, indent=2)}\n\n"
-        f"ContentBrief Core Thesis: {(state.get('content_brief') or {}).get('core_thesis', '')}\n"
-        f"Research Fresh Facts: {(state.get('research_context') or {}).get('fresh_facts', [])}"
+        f"ContentBrief Facts (Ground Truth — check for unsupported claims):\n"
+        f"- core_thesis: {brief.get('core_thesis', '')}\n"
+        f"- key_points: {json.dumps(brief.get('key_points', []), ensure_ascii=False)}\n"
+        f"- detected_hooks: {json.dumps(brief.get('detected_hooks', []), ensure_ascii=False)}\n"
+        f"- candidate_keywords: {json.dumps(brief.get('candidate_keywords', []), ensure_ascii=False)}\n\n"
+        f"Stage 3A SEO & Packaging Playbook (check packaging & things_to_avoid adherence):\n"
+        f"{json.dumps(playbook, ensure_ascii=False, indent=2)}"
     )
 
     verdict, tel = invoke_structured_with_telemetry(

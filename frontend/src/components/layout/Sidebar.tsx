@@ -154,7 +154,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
           <NavButton
             icon={CheckCheck}
             label="Approval"
-            active={workspaceView === 'approval'}
+            active={workspaceView === 'approval' || workspaceView === 'publish'}
             dot={
               pipelineStatus === 'awaiting_approval'
                 ? 'amber'

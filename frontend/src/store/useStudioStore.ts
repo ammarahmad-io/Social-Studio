@@ -31,7 +31,7 @@ import type {
 } from '../types/media';
 
 export type ContentLanguage = 'auto' | 'english' | 'hinglish';
-export type WorkspaceView = 'composer' | 'approval' | 'jobs' | 'accounts' | 'storage' | 'search';
+export type WorkspaceView = 'composer' | 'approval' | 'publish' | 'jobs' | 'accounts' | 'storage' | 'search';
 export type PlatformDraft = EditableTargetDraft;
 
 const VALID_POST_TYPES: PostType[] = ['long_video', 'short_video', 'image_carousel'];
@@ -546,7 +546,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         data.status === 'partially_published'
       ) {
         status = 'approved';
-        nextView = 'approval';
+        nextView = 'publish'; // approved/published jobs open on their remaining step
         steps.human_approval = {
           status: 'completed',
           message:

@@ -18,6 +18,7 @@ import { usePipelineRun } from './hooks/usePipelineRun';
 import { pathToView, VIEW_TITLES, viewToPath } from './lib/routes';
 import { AccountsPage } from './pages/AccountsPage';
 import { JobsPage } from './pages/JobsPage';
+import { PublishPage } from './pages/PublishPage';
 import { SearchSettingsPage } from './pages/SearchSettingsPage';
 import { StoragePage } from './pages/StoragePage';
 import { useStudioStore } from './store/useStudioStore';
@@ -183,6 +184,9 @@ export function App() {
   switch (workspaceView) {
     case 'approval':
       page = <ApprovalStudio onOpenAccounts={() => setWorkspaceView('accounts')} onNotify={setFlash} />;
+      break;
+    case 'publish':
+      page = <PublishPage onOpenAccounts={() => setWorkspaceView('accounts')} />;
       break;
     case 'jobs':
       page = <JobsPage />;

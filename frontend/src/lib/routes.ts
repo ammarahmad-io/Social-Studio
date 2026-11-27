@@ -4,6 +4,7 @@ import type { WorkspaceView } from '../store/useStudioStore';
 export const VIEW_PATHS: Record<WorkspaceView, string> = {
   composer: '/',
   approval: '/approval',
+  publish: '/publish',
   jobs: '/jobs',
   accounts: '/accounts',
   storage: '/settings/storage',
@@ -13,6 +14,7 @@ export const VIEW_PATHS: Record<WorkspaceView, string> = {
 export const VIEW_TITLES: Record<WorkspaceView, string> = {
   composer: 'Composer',
   approval: 'Approval Studio',
+  publish: 'Publish',
   jobs: 'Recent Jobs',
   accounts: 'Accounts',
   storage: 'Storage',

@@ -51,7 +51,7 @@ export function JobsPage() {
     fetchRecentPosts,
     restorePipelinePost,
     setRestoredMediaAssets,
-    setWorkspaceView,
+    startNewPost,
     deletePost,
   } = useStudioStore();
 
@@ -139,7 +139,7 @@ export function JobsPage() {
               <RefreshCw size={15} className={recentPostsLoading ? 'animate-spin' : ''} />
               {recentPostsLoading ? 'Refreshing…' : 'Refresh'}
             </button>
-            <button type="button" onClick={() => setWorkspaceView('composer')} className="btn-primary">
+            <button type="button" onClick={startNewPost} className="btn-primary">
               <PenSquare size={15} /> New post
             </button>
           </>

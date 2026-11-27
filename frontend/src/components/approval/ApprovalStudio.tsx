@@ -83,6 +83,7 @@ export function ApprovalStudio({ onOpenAccounts, onNotify }: ApprovalStudioProps
     updatePlatformDraft,
     resumePipeline,
     setWorkspaceView,
+    startNewPost,
   } = useStudioStore();
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -176,7 +177,7 @@ export function ApprovalStudio({ onOpenAccounts, onNotify }: ApprovalStudioProps
     setPendingAction('approve');
     const ok = await resumePipeline('approve');
     setPendingAction(null);
-    if (ok) onNotify('Approved! Your final copy is saved. Choose visibility and publish.');
+    if (ok) onNotify('Approved and saved to Recent Jobs. Publish it here; the Composer is cleared for your next post.');
   };
 
   if (restoringPostId) {
@@ -238,6 +239,11 @@ export function ApprovalStudio({ onOpenAccounts, onNotify }: ApprovalStudioProps
           <button type="button" onClick={() => void handleCopyPackage()} className="btn-ghost">
             <Copy size={15} /> Copy text
           </button>
+          {(pipelineStatus === 'approved' || pipelineStatus === 'awaiting_approval') && (
+            <button type="button" onClick={startNewPost} className="btn-ghost" title="This job stays in Recent Jobs">
+              <PenSquare size={15} /> New post
+            </button>
+          )}
         </div>
       </div>
 

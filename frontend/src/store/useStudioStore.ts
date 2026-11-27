@@ -229,6 +229,11 @@ interface StudioState {
   removeUploadedAsset: (assetId: string) => Promise<void>;
   clearUploadedAssets: () => Promise<void>;
 
+  /** Empty the composer form for the next post. Never deletes files on the server. */
+  resetComposer: () => void;
+  /** Close the current job (it stays in Recent Jobs) and open a clean composer. */
+  startNewPost: () => void;
+
   // Stage 6A: Connected Accounts & Publishing
   connectedAccounts: SocialAccountSummary[];
   youtubeOAuthConfigured: boolean;
@@ -704,6 +709,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         },
       }));
 
+      if (action === 'approve' && nextStatus === 'approved') {
+        // The job is saved; free the composer for the next post (job stays open here for publishing).
+        get().resetComposer();
+      }
       void get().fetchRecentPosts();
       return true;
     } catch (err) {
@@ -739,6 +748,58 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       /* ignore if already deleted on server */
     }
   },
+  resetComposer: () => {
+    const { uploadedAssets, restoredMediaAssets } = get();
+    // Keep the open job previewable even though the composer list is emptied.
+    const keepPreview =
+      restoredMediaAssets.length === 0 && uploadedAssets.length > 0
+        ? uploadedAssets
+            .filter((a) => a.upload_status === 'confirmed')
+            .map((a) => ({
+              id: a.asset_id,
+              filename: a.original_filename,
+              mime_type: a.mime_type,
+              width: a.width,
+              height: a.height,
+              duration_sec: a.duration_sec,
+              sort_order: a.sort_order,
+              storage_provider: a.storage_provider,
+              preview_url: `/api/uploads/media/${a.asset_id}`,
+            }))
+        : restoredMediaAssets;
+    set({
+      uploadedAssets: [],
+      uploadProgress: 0,
+      caption: '',
+      competitorRefs: [],
+      platformDrafts: {},
+      restoredMediaAssets: keepPreview,
+    });
+  },
+
+  startNewPost: () => {
+    get().resetComposer();
+    set({
+      workspaceView: 'composer',
+      activePostId: null,
+      activeThreadId: null,
+      latestContentBrief: null,
+      latestResearchContext: null,
+      latestResearchTelemetry: null,
+      pipelineStatus: 'idle',
+      pipelineSteps: createInitialPipelineSteps(),
+      pipelineMessage: null,
+      pipelineError: null,
+      pipelineStartedAt: null,
+      pipelineFinishedAt: null,
+      pipelineTargets: {},
+      publishResults: {},
+      restoredMediaAssets: [],
+      regenerationCount: 0,
+    });
+    void get().fetchRecentPosts();
+  },
+
   clearUploadedAssets: async () => {
     const assets = get().uploadedAssets;
     set({ uploadedAssets: [] });

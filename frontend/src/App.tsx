@@ -13,6 +13,7 @@ import { PipelineRunnerPanel } from './components/PipelineRunnerPanel';
 import { Toasts, type ToastItem } from './components/ui/Toasts';
 import { TopProgressBar } from './components/ui/TopProgressBar';
 import { UploadZone } from './components/UploadZone';
+import { useFreshComposerAfterFinish } from './hooks/useFreshComposerAfterFinish';
 import { usePipelineRun } from './hooks/usePipelineRun';
 import { pathToView, VIEW_TITLES, viewToPath } from './lib/routes';
 import { AccountsPage } from './pages/AccountsPage';
@@ -92,6 +93,7 @@ export function App() {
   } = useStudioStore();
 
   const { runPipeline } = usePipelineRun();
+  useFreshComposerAfterFinish();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
 

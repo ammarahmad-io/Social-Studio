@@ -11,10 +11,7 @@ import {
 } from 'lucide-react';
 import { useStudioStore, type WorkspaceView } from '../../store/useStudioStore';
 
-export type DrawerKey = 'jobs' | 'accounts' | 'storage' | 'search';
-
 interface SidebarProps {
-  onOpenDrawer: (key: DrawerKey) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -82,7 +79,7 @@ function StatusRow({ label, value, ok }: { label: string; value: string; ok: boo
   );
 }
 
-export function Sidebar({ onOpenDrawer, mobileOpen, onCloseMobile }: SidebarProps) {
+export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
   const {
     workspaceView,
     setWorkspaceView,
@@ -97,10 +94,6 @@ export function Sidebar({ onOpenDrawer, mobileOpen, onCloseMobile }: SidebarProp
 
   const go = (view: WorkspaceView) => {
     setWorkspaceView(view);
-    onCloseMobile();
-  };
-  const open = (key: DrawerKey) => {
-    onOpenDrawer(key);
     onCloseMobile();
   };
 
@@ -161,7 +154,7 @@ export function Sidebar({ onOpenDrawer, mobileOpen, onCloseMobile }: SidebarProp
           <NavButton
             icon={CheckCheck}
             label="Approval"
-            active={workspaceView === 'approval'}
+            active={workspaceView === 'approval' || workspaceView === 'publish'}
             dot={
               pipelineStatus === 'awaiting_approval'
                 ? 'amber'
@@ -174,8 +167,9 @@ export function Sidebar({ onOpenDrawer, mobileOpen, onCloseMobile }: SidebarProp
           <NavButton
             icon={History}
             label="Recent Jobs"
+            active={workspaceView === 'jobs'}
             badge={awaitingCount > 0 ? awaitingCount : recentPosts.length}
-            onClick={() => open('jobs')}
+            onClick={() => go('jobs')}
           />
         </nav>
 
@@ -186,11 +180,12 @@ export function Sidebar({ onOpenDrawer, mobileOpen, onCloseMobile }: SidebarProp
           <NavButton
             icon={UserRound}
             label="Accounts"
+            active={workspaceView === 'accounts'}
             badge={connectedAccounts.length}
-            onClick={() => open('accounts')}
+            onClick={() => go('accounts')}
           />
-          <NavButton icon={HardDrive} label="Storage" onClick={() => open('storage')} />
-          <NavButton icon={Globe} label="Web Search" onClick={() => open('search')} />
+          <NavButton icon={HardDrive} label="Storage" active={workspaceView === 'storage'} onClick={() => go('storage')} />
+          <NavButton icon={Globe} label="Web Search" active={workspaceView === 'search'} onClick={() => go('search')} />
         </nav>
 
         <div className="mt-auto rounded-3xl border border-white/10 bg-white/[0.04] p-4">

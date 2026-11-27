@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer, selectinload
 
 from app.db.models import MediaAsset, Post, PostTarget
 from app.db.session import get_db
@@ -145,22 +145,38 @@ def _get_parent_graph_or_503() -> Any:
 @router.get("/posts")
 def list_recent_pipeline_posts(db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Return the latest 15 Post rows ordered by updated_at DESC."""
+    # selectinload: 2 round-trips instead of 1 + N lazy loads (each ~250ms to Neon).
+    # defer: skip heavy JSONB (transcripts, playbooks) the list never shows; content_brief
+    # still lazy-loads for the rare post that has no title anywhere.
     rows = (
-        db.execute(select(Post).order_by(Post.updated_at.desc()).limit(15))
+        db.execute(
+            select(Post)
+            .options(
+                selectinload(Post.targets),
+                defer(Post.content_brief),
+                defer(Post.research_context),
+                defer(Post.master_caption),
+                defer(Post.competitor_refs),
+            )
+            .order_by(Post.updated_at.desc())
+            .limit(15)
+        )
         .scalars()
         .all()
     )
     items: List[Dict[str, Any]] = []
     for post in rows:
-        preview_title = post.title or ""
-        if not preview_title and isinstance(post.content_brief, dict):
-            thesis = str(post.content_brief.get("core_thesis") or "").strip()
-            preview_title = thesis[:90] + ("…" if len(thesis) > 90 else "")
+        preview_title = ""
         for t in post.targets or []:
             meta = t.generated_metadata or {}
             if isinstance(meta, dict) and meta.get("title"):
                 preview_title = str(meta["title"])
                 break
+        if not preview_title:
+            preview_title = post.title or ""
+        if not preview_title and isinstance(post.content_brief, dict):
+            thesis = str(post.content_brief.get("core_thesis") or "").strip()
+            preview_title = thesis[:90] + ("…" if len(thesis) > 90 else "")
         if not preview_title:
             preview_title = f"{post.post_type} ({str(post.id)[:8]})"
 
@@ -656,5 +672,47 @@ def delete_post_media_files(
         "ok": True,
         "post_id": str(post.id),
         "deleted_assets": deleted_assets,
+        "freed_bytes": freed_bytes,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# 7. DELETE /api/pipeline/{post_id} — Delete a Job Entirely
+# --------------------------------------------------------------------------- #
+@router.delete("/{post_id}")
+def delete_pipeline_post(post_id: uuid.UUID, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Delete a job: its stored media files, media rows, post + targets (cascade) and LangGraph thread."""
+    post = db.get(Post, post_id)
+    if post is None:
+        raise HTTPException(status_code=404, detail="Post not found.")
+
+    assets = (
+        db.execute(select(MediaAsset).where(MediaAsset.post_id == post.id))
+        .scalars()
+        .all()
+    )
+    storage_cfg = get_active_storage_config(db)
+    freed_bytes = 0
+    for asset in assets:
+        freed_bytes += int(asset.file_size_bytes or 0)
+        delete_stored_object(asset, storage_cfg)
+        db.delete(asset)
+
+    thread_id = post.thread_id
+    db.delete(post)
+    db.commit()
+
+    # Best-effort: drop the durable checkpoint thread so nothing can resume a deleted job.
+    if thread_id and checkpointer_manager.is_initialized:
+        try:
+            checkpointer_manager.get_checkpointer().delete_thread(thread_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not delete checkpoint thread %s: %s", thread_id, exc)
+    _PENDING_RUNS.pop(str(post_id), None)
+
+    return {
+        "ok": True,
+        "post_id": str(post_id),
+        "deleted_assets": len(assets),
         "freed_bytes": freed_bytes,
     }

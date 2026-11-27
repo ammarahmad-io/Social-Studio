@@ -31,7 +31,7 @@ import type {
 } from '../types/media';
 
 export type ContentLanguage = 'auto' | 'english' | 'hinglish';
-export type WorkspaceView = 'composer' | 'approval';
+export type WorkspaceView = 'composer' | 'approval' | 'publish' | 'jobs' | 'accounts' | 'storage' | 'search';
 export type PlatformDraft = EditableTargetDraft;
 
 const VALID_POST_TYPES: PostType[] = ['long_video', 'short_video', 'image_carousel'];
@@ -190,6 +190,8 @@ interface StudioState {
   regenerationCount: number;
   recentPosts: RecentPipelinePost[];
   recentPostsLoading: boolean;
+  /** Post currently being restored from Neon (drives "Opening…" UI). */
+  restoringPostId: string | null;
   isResuming: boolean;
 
   setActiveIngestion: (postId: string | null, brief: ContentBrief | null) => void;
@@ -213,6 +215,8 @@ interface StudioState {
   setRestoredMediaAssets: (assets: PipelineMediaAsset[]) => void;
   fetchRecentPosts: () => Promise<void>;
   restorePipelinePost: (postId: string) => Promise<boolean>;
+  /** Permanently delete a job (media files, copy, checkpoint). Returns an error message or null. */
+  deletePost: (postId: string) => Promise<string | null>;
   resumePipeline: (action: 'approve' | 'regenerate', feedback?: string) => Promise<boolean>;
 
   // Uploads
@@ -224,6 +228,11 @@ interface StudioState {
   addUploadedAsset: (asset: MediaAssetItem) => void;
   removeUploadedAsset: (assetId: string) => Promise<void>;
   clearUploadedAssets: () => Promise<void>;
+
+  /** Empty the composer form for the next post. Never deletes files on the server. */
+  resetComposer: () => void;
+  /** Close the current job (it stays in Recent Jobs) and open a clean composer. */
+  startNewPost: () => void;
 
   // Stage 6A: Connected Accounts & Publishing
   connectedAccounts: SocialAccountSummary[];
@@ -433,6 +442,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   regenerationCount: 0,
   recentPosts: [],
   recentPostsLoading: false,
+  restoringPostId: null,
   isResuming: false,
 
   setActiveIngestion: (postId, brief) =>
@@ -490,7 +500,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   restorePipelinePost: async (postId) => {
-    set({ pipelineError: null });
+    set({ pipelineError: null, restoringPostId: postId });
     try {
       const data = await apiFetch<PipelineStateResponse>(`/api/pipeline/${postId}/state`);
       const nextPostType = VALID_POST_TYPES.includes(data.post_type as PostType)
@@ -536,7 +546,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         data.status === 'partially_published'
       ) {
         status = 'approved';
-        nextView = 'approval';
+        nextView = 'publish'; // approved/published jobs open on their remaining step
         steps.human_approval = {
           status: 'completed',
           message:
@@ -592,12 +602,42 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         pipelineSteps: steps,
         pipelineMessage: data.user_action_required || null,
         pipelineError: null,
+        restoringPostId: null,
       });
       return true;
     } catch (err) {
-      set({ pipelineError: errorMessage(err, 'Failed to restore post state.') });
+      set({ pipelineError: errorMessage(err, 'Failed to restore post state.'), restoringPostId: null });
       return false;
     }
+  },
+
+  deletePost: async (postId) => {
+    try {
+      await apiFetch(`/api/pipeline/${postId}`, { method: 'DELETE' });
+    } catch (err) {
+      return errorMessage(err, 'Failed to delete the job.');
+    }
+    set((state) => ({ recentPosts: state.recentPosts.filter((p) => p.id !== postId) }));
+    if (get().activePostId === postId) {
+      // The open job no longer exists: clear everything tied to it.
+      set({
+        activePostId: null,
+        activeThreadId: null,
+        latestContentBrief: null,
+        latestResearchContext: null,
+        latestResearchTelemetry: null,
+        pipelineStatus: 'idle',
+        pipelineSteps: createInitialPipelineSteps(),
+        pipelineMessage: null,
+        pipelineError: null,
+        pipelineTargets: {},
+        publishResults: {},
+        restoredMediaAssets: [],
+        regenerationCount: 0,
+      });
+    }
+    void get().fetchRecentPosts();
+    return null;
   },
 
   resumePipeline: async (action, feedback) => {
@@ -669,6 +709,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         },
       }));
 
+      if (action === 'approve' && nextStatus === 'approved') {
+        // The job is saved; free the composer for the next post (job stays open here for publishing).
+        get().resetComposer();
+      }
       void get().fetchRecentPosts();
       return true;
     } catch (err) {
@@ -704,6 +748,58 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       /* ignore if already deleted on server */
     }
   },
+  resetComposer: () => {
+    const { uploadedAssets, restoredMediaAssets } = get();
+    // Keep the open job previewable even though the composer list is emptied.
+    const keepPreview =
+      restoredMediaAssets.length === 0 && uploadedAssets.length > 0
+        ? uploadedAssets
+            .filter((a) => a.upload_status === 'confirmed')
+            .map((a) => ({
+              id: a.asset_id,
+              filename: a.original_filename,
+              mime_type: a.mime_type,
+              width: a.width,
+              height: a.height,
+              duration_sec: a.duration_sec,
+              sort_order: a.sort_order,
+              storage_provider: a.storage_provider,
+              preview_url: `/api/uploads/media/${a.asset_id}`,
+            }))
+        : restoredMediaAssets;
+    set({
+      uploadedAssets: [],
+      uploadProgress: 0,
+      caption: '',
+      competitorRefs: [],
+      platformDrafts: {},
+      restoredMediaAssets: keepPreview,
+    });
+  },
+
+  startNewPost: () => {
+    get().resetComposer();
+    set({
+      workspaceView: 'composer',
+      activePostId: null,
+      activeThreadId: null,
+      latestContentBrief: null,
+      latestResearchContext: null,
+      latestResearchTelemetry: null,
+      pipelineStatus: 'idle',
+      pipelineSteps: createInitialPipelineSteps(),
+      pipelineMessage: null,
+      pipelineError: null,
+      pipelineStartedAt: null,
+      pipelineFinishedAt: null,
+      pipelineTargets: {},
+      publishResults: {},
+      restoredMediaAssets: [],
+      regenerationCount: 0,
+    });
+    void get().fetchRecentPosts();
+  },
+
   clearUploadedAssets: async () => {
     const assets = get().uploadedAssets;
     set({ uploadedAssets: [] });

@@ -103,6 +103,7 @@ export function usePipelineRun() {
 
       const s = useStudioStore.getState();
       s.setPipelineMeta({ activePostId: startRes.post_id, activeThreadId: startRes.thread_id });
+      void s.fetchRecentPosts(); // the new job appears in Recent Jobs immediately ("Queued")
       s.setRestoredMediaAssets(
         runAssets.map((a, idx) => ({
           id: a.asset_id,

@@ -95,13 +95,19 @@ describe('PipelineRunnerPanel', () => {
 });
 
 describe('Sidebar', () => {
-  it('navigates views and opens settings drawers', () => {
-    const onOpenDrawer = vi.fn();
-    render(<Sidebar onOpenDrawer={onOpenDrawer} mobileOpen={false} onCloseMobile={vi.fn()} />);
+  it('navigates to full pages instead of opening side panels', () => {
+    const onCloseMobile = vi.fn();
+    render(<Sidebar mobileOpen={false} onCloseMobile={onCloseMobile} />);
     fireEvent.click(screen.getByRole('button', { name: /approval/i }));
     expect(useStudioStore.getState().workspaceView).toBe('approval');
+    fireEvent.click(screen.getByRole('button', { name: /recent jobs/i }));
+    expect(useStudioStore.getState().workspaceView).toBe('jobs');
     fireEvent.click(screen.getByRole('button', { name: /accounts/i }));
-    expect(onOpenDrawer).toHaveBeenCalledWith('accounts');
+    expect(useStudioStore.getState().workspaceView).toBe('accounts');
+    fireEvent.click(screen.getByRole('button', { name: /storage/i }));
+    expect(useStudioStore.getState().workspaceView).toBe('storage');
+    expect(screen.getByRole('button', { name: /storage/i }).getAttribute('aria-current')).toBe('page');
+    expect(onCloseMobile).toHaveBeenCalled();
   });
 });
 

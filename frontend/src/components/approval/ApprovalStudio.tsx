@@ -1,5 +1,8 @@
 import {
   ArrowLeft,
+  ArrowRight,
+  Lock,
+  Send,
   CheckCircle2,
   Copy,
   FileSearch,
@@ -14,10 +17,10 @@ import { placementDisplayName, platformFromKey } from '../../lib/platformMeta';
 import { createEmptyDraft, useStudioStore } from '../../store/useStudioStore';
 import type { EditableTargetDraft, PipelineMediaAsset } from '../../types/media';
 import { PlatformIcon } from '../ui/PlatformIcon';
+import { Skeleton } from '../ui/Skeleton';
 import { ContextInspectorDrawer } from './ContextInspectorDrawer';
 import { MetadataEditorPane } from './MetadataEditorPane';
 import { PlatformPreviewPane } from './PlatformPreviewPane';
-import { PublishPanel } from './PublishPanel';
 import { QuickStatsCard } from './QuickStatsCard';
 
 export function formatCopyPackage(label: string, draft: EditableTargetDraft): string {
@@ -34,12 +37,70 @@ export function formatCopyPackage(label: string, draft: EditableTargetDraft): st
   return sections.join('\n\n');
 }
 
+function NextStepCard({
+  approved,
+  platformCount,
+  onContinue,
+}: {
+  approved: boolean;
+  platformCount: number;
+  onContinue: () => void;
+}) {
+  return (
+    <section className="card p-5" aria-labelledby="next-step-title">
+      <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-indigo-500">Next step</p>
+      <h2 id="next-step-title" className="card-title mt-1 text-base">
+        Publish
+      </h2>
+      {approved ? (
+        <>
+          <p className="mt-1 text-xs text-muted">
+            Approved for {platformCount} platform{platformCount === 1 ? '' : 's'}. Pick who can see it and post it.
+          </p>
+          <button type="button" onClick={onContinue} className="btn-primary mt-4 w-full">
+            <Send size={15} /> Continue to publish
+          </button>
+        </>
+      ) : (
+        <p className="mt-2 flex items-start gap-2 rounded-2xl bg-indigo-50/70 p-3 text-xs text-muted">
+          <Lock size={14} className="mt-0.5 shrink-0 text-indigo-400" />
+          Review the copy, then press <span className="font-semibold text-ink">Approve all</span>. You'll go straight to
+          publishing.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function ApprovalSkeleton() {
+  return (
+    <div role="status" aria-label="Opening job" className="space-y-5">
+      <div className="space-y-2">
+        <Skeleton className="h-3 w-24" />
+        <Skeleton className="h-8 w-64" />
+        <Skeleton className="h-3.5 w-80 max-w-full" />
+      </div>
+      <Skeleton className="h-14 w-full rounded-3xl" />
+      <div className="grid gap-5 lg:grid-cols-12">
+        <Skeleton className="h-[30rem] rounded-3xl lg:col-span-5 xl:col-span-4" />
+        <Skeleton className="h-[30rem] rounded-3xl lg:col-span-7 xl:col-span-5" />
+        <div className="space-y-5 lg:col-span-12 xl:col-span-3">
+          <Skeleton className="h-60 rounded-3xl" />
+          <Skeleton className="h-48 rounded-3xl" />
+        </div>
+      </div>
+      <span className="sr-only">Opening job…</span>
+    </div>
+  );
+}
+
 interface ApprovalStudioProps {
-  onOpenAccounts: () => void;
+  /** Kept for API compatibility; account management now lives on the Publish page. */
+  onOpenAccounts?: () => void;
   onNotify: (message: string) => void;
 }
 
-export function ApprovalStudio({ onOpenAccounts, onNotify }: ApprovalStudioProps) {
+export function ApprovalStudio({ onNotify }: ApprovalStudioProps) {
   const {
     specs,
     selectedPlacements,
@@ -50,6 +111,7 @@ export function ApprovalStudio({ onOpenAccounts, onNotify }: ApprovalStudioProps
     pipelineError,
     regenerationCount,
     isResuming,
+    restoringPostId,
     latestContentBrief,
     latestResearchContext,
     latestResearchTelemetry,
@@ -59,6 +121,7 @@ export function ApprovalStudio({ onOpenAccounts, onNotify }: ApprovalStudioProps
     updatePlatformDraft,
     resumePipeline,
     setWorkspaceView,
+    startNewPost,
   } = useStudioStore();
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -152,8 +215,15 @@ export function ApprovalStudio({ onOpenAccounts, onNotify }: ApprovalStudioProps
     setPendingAction('approve');
     const ok = await resumePipeline('approve');
     setPendingAction(null);
-    if (ok) onNotify('Approved! Your final copy is saved. Choose visibility and publish.');
+    if (ok) {
+      onNotify('Approved and saved to Recent Jobs. Now choose who can see it and publish.');
+      setWorkspaceView('publish');
+    }
   };
+
+  if (restoringPostId) {
+    return <ApprovalSkeleton />;
+  }
 
   if (!hasTargets && pipelineStatus !== 'awaiting_approval' && pipelineStatus !== 'approved') {
     return (
@@ -210,8 +280,25 @@ export function ApprovalStudio({ onOpenAccounts, onNotify }: ApprovalStudioProps
           <button type="button" onClick={() => void handleCopyPackage()} className="btn-ghost">
             <Copy size={15} /> Copy text
           </button>
+          {(pipelineStatus === 'approved' || pipelineStatus === 'awaiting_approval') && (
+            <button type="button" onClick={startNewPost} className="btn-ghost" title="This job stays in Recent Jobs">
+              <PenSquare size={15} /> New post
+            </button>
+          )}
         </div>
       </div>
+
+      {pipelineStatus === 'approved' && (
+        <div className="card flex flex-col gap-3 border-emerald-200 bg-emerald-50/90 p-4 sm:flex-row sm:items-center sm:justify-between" role="status">
+          <p className="flex items-center gap-2.5 text-sm font-semibold text-emerald-900">
+            <CheckCircle2 size={18} className="shrink-0 text-emerald-600" />
+            This post is approved. The copy below is final.
+          </p>
+          <button type="button" onClick={() => setWorkspaceView('publish')} className="btn-primary shrink-0">
+            Continue to publish <ArrowRight size={15} />
+          </button>
+        </div>
+      )}
 
       {/* Platform tabs */}
       <div className="card flex gap-1.5 overflow-x-auto p-1.5" role="tablist" aria-label="Platforms">
@@ -291,7 +378,11 @@ export function ApprovalStudio({ onOpenAccounts, onNotify }: ApprovalStudioProps
 
         <div className="grid gap-5 sm:grid-cols-2 lg:col-span-12 xl:col-span-3 xl:grid-cols-1">
           <QuickStatsCard target={pipelineTargets[activeKey]} validation={activeValidation} />
-          <PublishPanel placementKeys={placementKeys} onOpenAccounts={onOpenAccounts} />
+          <NextStepCard
+            approved={pipelineStatus === 'approved'}
+            platformCount={placementKeys.length}
+            onContinue={() => setWorkspaceView('publish')}
+          />
         </div>
       </div>
 

@@ -1,6 +1,5 @@
 import { Menu, Play, RefreshCw, ServerOff } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { AccountsDrawer } from './components/AccountsDrawer';
 import { ApprovalStudio } from './components/approval/ApprovalStudio';
 import { AdvancedTools } from './components/composer/AdvancedTools';
 import { DetailsCard } from './components/composer/DetailsCard';
@@ -9,14 +8,19 @@ import { PlatformPicker } from './components/composer/PlatformPicker';
 import { PostTypePicker } from './components/composer/PostTypePicker';
 import { RecentJobsCard } from './components/composer/RecentJobsCard';
 import { StartBar } from './components/composer/StartBar';
-import { Sidebar, type DrawerKey } from './components/layout/Sidebar';
+import { Sidebar } from './components/layout/Sidebar';
 import { PipelineRunnerPanel } from './components/PipelineRunnerPanel';
-import { RecentJobsDrawer } from './components/RecentJobsDrawer';
-import { SearchSettingsDrawer } from './components/SearchSettingsDrawer';
-import { StorageSettingsDrawer } from './components/StorageSettingsDrawer';
 import { Toasts, type ToastItem } from './components/ui/Toasts';
+import { TopProgressBar } from './components/ui/TopProgressBar';
 import { UploadZone } from './components/UploadZone';
+import { useFreshComposerAfterFinish } from './hooks/useFreshComposerAfterFinish';
 import { usePipelineRun } from './hooks/usePipelineRun';
+import { pathToView, VIEW_TITLES, viewToPath } from './lib/routes';
+import { AccountsPage } from './pages/AccountsPage';
+import { JobsPage } from './pages/JobsPage';
+import { PublishPage } from './pages/PublishPage';
+import { SearchSettingsPage } from './pages/SearchSettingsPage';
+import { StoragePage } from './pages/StoragePage';
 import { useStudioStore } from './store/useStudioStore';
 
 function BackendOfflineBanner({ onRetry }: { onRetry: () => void }) {
@@ -40,6 +44,39 @@ function BackendOfflineBanner({ onRetry }: { onRetry: () => void }) {
   );
 }
 
+function ComposerPage({ onStart }: { onStart: (force: boolean) => void }) {
+  const setWorkspaceView = useStudioStore((s) => s.setWorkspaceView);
+  return (
+    <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
+      <div className="space-y-5 xl:col-span-8">
+        <Hero />
+        <div className="grid gap-5 md:grid-cols-12">
+          <div className="md:col-span-5">
+            <PostTypePicker />
+          </div>
+          <div className="md:col-span-7">
+            <PlatformPicker />
+          </div>
+        </div>
+        <UploadZone />
+        <DetailsCard />
+        <StartBar onStart={onStart} />
+        <div className="xl:hidden">
+          <PipelineRunnerPanel />
+        </div>
+        <AdvancedTools />
+      </div>
+
+      <aside className="space-y-5 xl:sticky xl:top-8 xl:col-span-4">
+        <div className="hidden xl:block">
+          <PipelineRunnerPanel />
+        </div>
+        <RecentJobsCard onViewAll={() => setWorkspaceView('jobs')} />
+      </aside>
+    </div>
+  );
+}
+
 export function App() {
   const {
     workspaceView,
@@ -53,10 +90,11 @@ export function App() {
     fetchConnectedAccounts,
     setStorageNotice,
     setOauthNotice,
+    setWorkspaceView,
   } = useStudioStore();
 
   const { runPipeline } = usePipelineRun();
-  const [openDrawer, setOpenDrawer] = useState<DrawerKey | null>(null);
+  useFreshComposerAfterFinish();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
 
@@ -71,7 +109,7 @@ export function App() {
   useEffect(() => {
     loadEverything();
 
-    // Handle OAuth callback query parameters.
+    // Handle OAuth callback query parameters, then land on the Accounts page.
     const params = new URLSearchParams(window.location.search);
     const oauthProvider = params.get('oauth_provider');
     const oauthStatus = params.get('oauth_status');
@@ -84,8 +122,26 @@ export function App() {
         setOauthNotice({ type: 'error', message: oauthError || `Couldn't connect ${oauthProvider}.` });
       }
       window.history.replaceState({}, document.title, window.location.pathname);
+      setWorkspaceView('accounts');
     }
-  }, [loadEverything, fetchConnectedAccounts, setOauthNotice]);
+  }, [loadEverything, fetchConnectedAccounts, setOauthNotice, setWorkspaceView]);
+
+  // Keep the URL in sync with the current page (so refresh / share / back work).
+  useEffect(() => {
+    const path = viewToPath(workspaceView);
+    if (window.location.pathname !== path) {
+      window.history.pushState({ view: workspaceView }, '', path);
+      window.scrollTo?.({ top: 0 });
+    }
+    document.title = `${VIEW_TITLES[workspaceView]} · Social Studio`;
+  }, [workspaceView]);
+
+  // Browser back / forward buttons.
+  useEffect(() => {
+    const onPop = () => setWorkspaceView(pathToView(window.location.pathname));
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [setWorkspaceView]);
 
   // Auto-dismiss transient notices.
   useEffect(() => {
@@ -100,20 +156,12 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [flash]);
 
-  // Escape closes whichever drawer / mobile menu is open.
   useEffect(() => {
-    if (!openDrawer && !mobileNavOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setOpenDrawer(null);
-        setMobileNavOpen(false);
-      }
-    };
+    if (!mobileNavOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMobileNavOpen(false);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [openDrawer, mobileNavOpen]);
-
-  const closeDrawer = () => setOpenDrawer(null);
+  }, [mobileNavOpen]);
 
   const toasts: ToastItem[] = [
     ...(oauthNotice
@@ -132,13 +180,34 @@ export function App() {
     ...(flash ? [{ id: 'flash', tone: 'success' as const, message: flash, onDismiss: () => setFlash(null) }] : []),
   ];
 
+  let page;
+  switch (workspaceView) {
+    case 'approval':
+      page = <ApprovalStudio onOpenAccounts={() => setWorkspaceView('accounts')} onNotify={setFlash} />;
+      break;
+    case 'publish':
+      page = <PublishPage onOpenAccounts={() => setWorkspaceView('accounts')} />;
+      break;
+    case 'jobs':
+      page = <JobsPage />;
+      break;
+    case 'accounts':
+      page = <AccountsPage />;
+      break;
+    case 'storage':
+      page = <StoragePage />;
+      break;
+    case 'search':
+      page = <SearchSettingsPage />;
+      break;
+    default:
+      page = <ComposerPage onStart={(force) => void runPipeline(force)} />;
+  }
+
   return (
     <div className="flex min-h-screen">
-      <Sidebar
-        onOpenDrawer={setOpenDrawer}
-        mobileOpen={mobileNavOpen}
-        onCloseMobile={() => setMobileNavOpen(false)}
-      />
+      <TopProgressBar />
+      <Sidebar mobileOpen={mobileNavOpen} onCloseMobile={() => setMobileNavOpen(false)} />
 
       <div className="min-w-0 flex-1">
         {/* Mobile header */}
@@ -147,7 +216,7 @@ export function App() {
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-400 via-violet-500 to-fuchsia-500 text-white">
               <Play size={14} className="ml-0.5" fill="currentColor" strokeWidth={0} />
             </span>
-            <span className="font-extrabold tracking-tight text-ink">Social Studio</span>
+            <span className="font-extrabold tracking-tight text-ink">{VIEW_TITLES[workspaceView]}</span>
           </div>
           <button
             type="button"
@@ -161,45 +230,12 @@ export function App() {
 
         <main className="mx-auto max-w-[1440px] space-y-5 px-4 py-5 sm:px-6 lg:px-8 lg:py-8">
           {error && <BackendOfflineBanner onRetry={loadEverything} />}
-
-          {workspaceView === 'approval' ? (
-            <ApprovalStudio onOpenAccounts={() => setOpenDrawer('accounts')} onNotify={setFlash} />
-          ) : (
-            <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
-              <div className="space-y-5 xl:col-span-8">
-                <Hero />
-                <div className="grid gap-5 md:grid-cols-12">
-                  <div className="md:col-span-5">
-                    <PostTypePicker />
-                  </div>
-                  <div className="md:col-span-7">
-                    <PlatformPicker />
-                  </div>
-                </div>
-                <UploadZone />
-                <DetailsCard />
-                <StartBar onStart={(force) => void runPipeline(force)} />
-                <div className="xl:hidden">
-                  <PipelineRunnerPanel />
-                </div>
-                <AdvancedTools />
-              </div>
-
-              <aside className="space-y-5 xl:sticky xl:top-8 xl:col-span-4">
-                <div className="hidden xl:block">
-                  <PipelineRunnerPanel />
-                </div>
-                <RecentJobsCard onViewAll={() => setOpenDrawer('jobs')} />
-              </aside>
-            </div>
-          )}
+          <div key={workspaceView} className="animate-fade-up">
+            {page}
+          </div>
         </main>
       </div>
 
-      <StorageSettingsDrawer open={openDrawer === 'storage'} onClose={closeDrawer} />
-      <SearchSettingsDrawer open={openDrawer === 'search'} onClose={closeDrawer} />
-      <AccountsDrawer open={openDrawer === 'accounts'} onClose={closeDrawer} />
-      <RecentJobsDrawer open={openDrawer === 'jobs'} onClose={closeDrawer} />
       <Toasts items={toasts} />
     </div>
   );

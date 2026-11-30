@@ -1,4 +1,5 @@
 import type { ContentBrief, ResearchContext, ResearchTelemetry } from '../../types/media';
+import { CompetitorLinksCard } from './CompetitorLinksCard';
 
 interface ContextInspectorDrawerProps {
   open: boolean;
@@ -23,6 +24,7 @@ export function ContextInspectorDrawer({
   const hooksAndCta = researchContext?.hook_and_cta_patterns ?? [];
   const thingsToAvoid = researchContext?.things_to_avoid ?? [];
   const competitorTakeaways = researchContext?.competitor_structural_takeaways ?? [];
+  const referenceChecks = researchContext?.reference_checks ?? [];
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-[#120f26]/45 backdrop-blur-sm">
@@ -191,6 +193,12 @@ export function ContextInspectorDrawer({
                         <li key={i}>{item}</li>
                       ))}
                     </ul>
+                  </div>
+                )}
+
+                {referenceChecks.length > 0 && (
+                  <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3">
+                    <CompetitorLinksCard checks={referenceChecks} takeawayCount={competitorTakeaways.length} bare />
                   </div>
                 )}
 

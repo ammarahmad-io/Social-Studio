@@ -203,6 +203,15 @@ export interface ResearchContext {
   things_to_avoid: string[];
   competitor_structural_takeaways: string[];
   sources: ResearchSource[];
+  /** Per competitor link: did the AI actually read it? Only present when links were pasted. */
+  reference_checks?: ReferenceCheck[];
+}
+
+export interface ReferenceCheck {
+  url: string;
+  status: 'read' | 'failed' | 'skipped';
+  title: string | null;
+  reason: string | null;
 }
 
 export interface ResearchTelemetry {

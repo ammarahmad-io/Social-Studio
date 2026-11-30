@@ -440,10 +440,16 @@ def research_node(state: MasterPipelineState) -> Dict[str, Any]:
             "llm_model": llm_tel.get("llm_model", "none"),
             "timings_ms": dict(res.get("timings_ms") or {}),
         }
+        ref_checks = research_context.get("reference_checks") or []
+        refs_note = (
+            f" Read {sum(1 for c in ref_checks if c.get('status') == 'read')} of {len(ref_checks)} competitor links."
+            if ref_checks
+            else ""
+        )
         _emit(
             "researching",
             "completed",
-            f"SEO Playbook ready via {provider_used} ({research_tel['sources_found']} sources).",
+            f"SEO Playbook ready via {provider_used} ({research_tel['sources_found']} sources).{refs_note}",
             {
                 "cache_hit": False,
                 "provider": provider_used,

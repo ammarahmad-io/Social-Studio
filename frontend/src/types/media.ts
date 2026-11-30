@@ -203,6 +203,15 @@ export interface ResearchContext {
   things_to_avoid: string[];
   competitor_structural_takeaways: string[];
   sources: ResearchSource[];
+  /** Per competitor link: did the AI actually read it? Only present when links were pasted. */
+  reference_checks?: ReferenceCheck[];
+}
+
+export interface ReferenceCheck {
+  url: string;
+  status: 'read' | 'failed' | 'skipped';
+  title: string | null;
+  reason: string | null;
 }
 
 export interface ResearchTelemetry {
@@ -263,10 +272,16 @@ export interface PipelineMediaAsset {
   preview_url: string;
 }
 
+export type ScoreBreakdownKey = 'hook_and_title' | 'discoverability' | 'formatting' | 'factual_accuracy';
+
+/** Points per rubric category from the AI critic (absent on jobs created before this existed). */
+export type ScoreBreakdown = Record<ScoreBreakdownKey, { points: number; note: string }>;
+
 export interface SEOTargetResult {
   spec_key: string;
   label: string;
   seo_score: number;
+  score_breakdown?: ScoreBreakdown | null;
   passed: boolean;
   revision_count: number;
   publish_status?: string;

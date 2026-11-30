@@ -124,7 +124,34 @@ class XPostSEOOutput(BaseModel):
     hook_rationale: str = Field(..., description="Why this tight framing drives bookmarks and reposts on X")
 
 
+class ScoreBreakdown(BaseModel):
+    """Points per rubric category. No ge/le constraints on purpose: we clamp in code
+    so one out-of-range number from the LLM never fails the whole critic call."""
+
+    hook_and_title: int = Field(0, description="0-30: hook strength & title alignment with the playbook")
+    hook_and_title_note: str = Field("", description="One short sentence explaining these points")
+    discoverability: int = Field(0, description="0-25: keyword integration from ContentBrief & hashtag/tag strategy")
+    discoverability_note: str = Field("", description="One short sentence explaining these points")
+    formatting: int = Field(0, description="0-25: platform-native formatting, description structure, avoids things_to_avoid")
+    formatting_note: str = Field("", description="One short sentence explaining these points")
+    factual_accuracy: int = Field(0, description="0-20: every claim grounded in ContentBrief / user_instructions")
+    factual_accuracy_note: str = Field("", description="One short sentence explaining these points")
+
+
+# Max points per category; must match the critic rubric and frontend/src/lib/scoreRubric.ts.
+SCORE_RUBRIC_MAX: Dict[str, int] = {
+    "hook_and_title": 30,
+    "discoverability": 25,
+    "formatting": 25,
+    "factual_accuracy": 20,
+}
+
+
 class CriticVerdict(BaseModel):
+    score_breakdown: Optional[ScoreBreakdown] = Field(
+        default=None,
+        description="Points per rubric category; seo_score should equal their sum",
+    )
     seo_score: int = Field(..., ge=0, le=100, description="Overall packaging & SEO quality score from 0 to 100")
     passed: bool = Field(..., description="True if ready for creator approval; False if it needs revision")
     strengths: List[str] = Field(default_factory=list, description="2-3 concise strengths of the draft")

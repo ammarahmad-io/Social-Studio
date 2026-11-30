@@ -11,6 +11,7 @@ import logging
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional
+from urllib.parse import urlsplit
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
@@ -326,6 +327,55 @@ def synthesize_research_node(state: WebResearchState) -> Dict[str, Any]:
     }
 
 
+def _normalize_ref_url(url: str) -> str:
+    """Loose key for matching a pasted link to the provider's echo of it."""
+    try:
+        parts = urlsplit(url.strip())
+        return f"{parts.scheme.lower()}://{parts.netloc.lower()}{parts.path.rstrip('/')}?{parts.query}"
+    except ValueError:
+        return url.strip().rstrip("/").lower()
+
+
+def build_reference_checks(
+    requested_refs: List[str],
+    fetched_refs: List[Dict[str, Any]],
+    provider_used: str,
+    max_refs: int,
+) -> List[Dict[str, Any]]:
+    """Explain, per pasted competitor link, whether the AI actually read it.
+
+    status: "read" (page text reached the AI), "failed" (tried, got nothing usable),
+    "skipped" (never tried: over the link limit, or Web Search is off).
+    """
+    by_key = {_normalize_ref_url(str(r.get("url") or "")): r for r in fetched_refs}
+    checks: List[Dict[str, Any]] = []
+
+    for index, url in enumerate(requested_refs):
+        check: Dict[str, Any] = {"url": url, "status": "failed", "title": None, "reason": None}
+
+        if index >= max_refs:
+            check.update(status="skipped", reason=f"Only the first {max_refs} links are used.")
+        elif provider_used == "off":
+            check.update(status="skipped", reason="Web Search is off, so links aren't read.")
+        elif provider_used in ("none", "cache"):
+            check["reason"] = "Web search wasn't available, so this link couldn't be read."
+        else:
+            fetched = by_key.get(_normalize_ref_url(url))
+            if fetched is None:
+                check["reason"] = "The search provider returned nothing for this link."
+            elif not fetched.get("ok"):
+                error = str(fetched.get("error") or "").strip()
+                check["reason"] = f"Couldn't open the page ({error[:120]})" if error else "Couldn't open the page."
+            elif not str(fetched.get("content_excerpt") or "").strip():
+                check["reason"] = "The page had no readable text (common for Instagram/TikTok)."
+            else:
+                title = str(fetched.get("title") or "").strip()
+                check.update(status="read", title=title if title and title != url else None)
+
+        checks.append(check)
+    return checks
+
+
 def build_web_research_subgraph():
     """Compile the 3-node Web Research subgraph with checkpointer=None."""
     builder = StateGraph(WebResearchState)
@@ -375,7 +425,18 @@ def run_web_research(
         "language": language,
         "timings_ms": {},
     }
-    final_state = web_research_graph.invoke(initial_state)
+    final_state = dict(web_research_graph.invoke(initial_state))
+
+    clean_refs = [u.strip() for u in (competitor_refs or []) if u and u.strip()]
+    if clean_refs:
+        research_context = dict(final_state.get("research_context") or {})
+        research_context["reference_checks"] = build_reference_checks(
+            clean_refs,
+            list(final_state.get("fetched_refs") or []),
+            str(final_state.get("search_provider_used") or "none"),
+            settings.RESEARCH_MAX_REFERENCE_URLS,
+        )
+        final_state["research_context"] = research_context
 
     timings = dict(final_state.get("timings_ms") or {})
     timings["total_ms"] = int((time.perf_counter() - t0) * 1000)

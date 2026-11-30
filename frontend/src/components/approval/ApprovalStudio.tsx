@@ -21,6 +21,7 @@ import { Skeleton } from '../ui/Skeleton';
 import { ContextInspectorDrawer } from './ContextInspectorDrawer';
 import { MetadataEditorPane } from './MetadataEditorPane';
 import { PlatformPreviewPane } from './PlatformPreviewPane';
+import { CompetitorLinksCard } from './CompetitorLinksCard';
 import { QuickStatsCard } from './QuickStatsCard';
 
 export function formatCopyPackage(label: string, draft: EditableTargetDraft): string {
@@ -378,6 +379,10 @@ export function ApprovalStudio({ onNotify }: ApprovalStudioProps) {
 
         <div className="grid gap-5 sm:grid-cols-2 lg:col-span-12 xl:col-span-3 xl:grid-cols-1">
           <QuickStatsCard target={pipelineTargets[activeKey]} validation={activeValidation} />
+          <CompetitorLinksCard
+            checks={latestResearchContext?.reference_checks ?? []}
+            takeawayCount={latestResearchContext?.competitor_structural_takeaways?.length ?? 0}
+          />
           <NextStepCard
             approved={pipelineStatus === 'approved'}
             platformCount={placementKeys.length}

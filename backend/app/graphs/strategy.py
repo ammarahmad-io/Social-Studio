@@ -19,6 +19,7 @@ from langgraph.graph import END, START, StateGraph
 from app.config import settings
 from app.services.llm import invoke_structured_with_telemetry
 from app.specs.outputs import (
+    SCORE_RUBRIC_MAX,
     CriticVerdict,
     get_output_schema_for_spec,
     normalize_to_editor_fields,
@@ -49,6 +50,7 @@ class SEOStrategyState(TypedDict, total=False):
 
     # Outputs & telemetry
     seo_score: int
+    score_breakdown: Optional[Dict[str, Dict[str, Any]]]
     passed: bool
     editor_fields: Dict[str, Any]
     llm_telemetry: Dict[str, Any]
@@ -235,6 +237,8 @@ Score the generated {spec.label} SEO draft on a 0-100 rubric:
 - Platform-native formatting, description structure, & avoidance of `things_to_avoid` (25 pts)
 - Strict factual grounding in ContentBrief + user_instructions (zero invented claims) (20 pts)
 
+Fill `score_breakdown` with the points you gave each category (`hook_and_title` 0-30, `discoverability` 0-25, `formatting` 0-25, `factual_accuracy` 0-20) plus one short, plain-English sentence per category (`*_note`) saying why. `seo_score` MUST equal the sum of the four category points.
+
 Rules:
 - If `deterministic_violations` is non-empty, you MUST set `passed = False` and include clear instructions to fix every violation.
 - If the draft invents unsupported claims not present in `ContentBrief`/`user_instructions` OR violates key Stage 3A playbook rules (such as `things_to_avoid` or hashtag strategy), deduct points and give concrete fix instructions.
@@ -349,9 +353,25 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
     )
     timings["critic_ms"] = timings.get("critic_ms", 0) + int(tel.get("latency_ms", 0))
 
+    # Per-category points: clamp to each max, and make the total equal their sum so the
+    # breakdown shown in the UI always adds up to the score.
+    seo_score = int(verdict.seo_score)
+    score_breakdown: Optional[Dict[str, Dict[str, Any]]] = None
+    if verdict.score_breakdown is not None:
+        raw = verdict.score_breakdown.model_dump()
+        score_breakdown = {
+            key: {
+                "points": max(0, min(int(raw.get(key) or 0), max_points)),
+                "note": str(raw.get(f"{key}_note") or "").strip(),
+            }
+            for key, max_points in SCORE_RUBRIC_MAX.items()
+        }
+        total = sum(item["points"] for item in score_breakdown.values())
+        if total > 0:
+            seo_score = total
+
     # Deterministic violations ALWAYS override LLM approval
     passed = bool(verdict.passed) and len(violations) == 0
-    seo_score = int(verdict.seo_score)
     if violations:
         passed = False
         seo_score = min(seo_score, 65)
@@ -370,6 +390,7 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
     return {
         "deterministic_violations": violations,
         "seo_score": seo_score,
+        "score_breakdown": score_breakdown,
         "passed": passed,
         "critic_strengths": verdict.strengths,
         "critic_feedback": feedback,

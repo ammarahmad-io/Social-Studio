@@ -1,0 +1,97 @@
+import { ChevronDown, Info } from 'lucide-react';
+import { PASS_SCORE, SCORE_RUBRIC, VIOLATION_SCORE_CAP } from '../../lib/scoreRubric';
+import type { SEOTargetResult } from '../../types/media';
+
+function barColor(ratio: number): string {
+  if (ratio >= 0.8) return 'from-emerald-400 to-teal-400';
+  if (ratio >= 0.6) return 'from-indigo-400 to-violet-400';
+  return 'from-amber-400 to-orange-400';
+}
+
+/** Explains the quality score: points per rubric category, plus how the grading works. */
+export function ScoreBreakdownSection({ target }: { target: SEOTargetResult }) {
+  const breakdown = target.score_breakdown ?? null;
+  const violationCount = target.deterministic_violations?.length ?? 0;
+  const capped = violationCount > 0 && target.seo_score <= VIOLATION_SCORE_CAP;
+
+  return (
+    <div className="mt-4 space-y-3 border-t border-white/10 pt-4">
+      <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-300/80">Score breakdown</p>
+
+      <ul className="space-y-2.5">
+        {SCORE_RUBRIC.map((cat) => {
+          const item = breakdown?.[cat.key];
+          const ratio = item ? item.points / cat.max : 0;
+          return (
+            <li key={cat.key} title={cat.asks}>
+              <div className="flex items-baseline justify-between gap-2 text-xs">
+                <span className="font-semibold text-slate-200">{cat.label}</span>
+                <span className="font-mono text-[11px] text-slate-400">
+                  {item ? `${item.points}/${cat.max}` : `–/${cat.max}`}
+                </span>
+              </div>
+              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/10">
+                {item && (
+                  <div
+                    className={`h-full rounded-full bg-gradient-to-r ${barColor(ratio)}`}
+                    style={{ width: `${Math.round(ratio * 100)}%` }}
+                  />
+                )}
+              </div>
+              {item?.note && <p className="mt-1 text-[11px] leading-snug text-slate-400">{item.note}</p>}
+            </li>
+          );
+        })}
+      </ul>
+
+      {!breakdown && (
+        <p className="text-[11px] text-slate-500">Per-category points show up on new runs.</p>
+      )}
+
+      {capped && (
+        <p className="flex gap-1.5 rounded-lg bg-rose-500/10 px-2.5 py-2 text-[11px] leading-snug text-rose-200">
+          <Info size={13} className="mt-px shrink-0" />
+          Score capped at {VIOLATION_SCORE_CAP} because the draft breaks {violationCount} platform limit
+          {violationCount > 1 ? 's' : ''}. Fix {violationCount > 1 ? 'them' : 'it'} below.
+        </p>
+      )}
+
+      <details className="group rounded-xl bg-white/[0.04] px-3 py-2 text-[11px] leading-relaxed text-slate-300">
+        <summary className="flex cursor-pointer list-none items-center justify-between font-semibold text-slate-200">
+          How is this scored?
+          <ChevronDown size={14} className="transition group-open:rotate-180" />
+        </summary>
+        <div className="mt-2 space-y-2">
+          <p>
+            A second AI (the <b>critic</b>) grades the draft out of 100, comparing it with the facts from your video and
+            the SEO playbook from research:
+          </p>
+          <ul className="space-y-1">
+            {SCORE_RUBRIC.map((cat) => (
+              <li key={cat.key}>
+                <b className="text-slate-100">
+                  {cat.label} ({cat.max})
+                </b>
+                : {cat.asks}
+              </li>
+            ))}
+          </ul>
+          <p>
+            <b className="text-slate-100">Platform limits</b> (title length, hashtag count…) are checked by code, not AI.
+            Any broken limit fails the draft and caps the score at {VIOLATION_SCORE_CAP}.
+          </p>
+          <p>
+            It <b className="text-slate-100">passes</b> at {PASS_SCORE}+ with no broken limits. Otherwise the AI rewrites
+            it (up to 2 times) using the critic's feedback.
+          </p>
+          <p className="text-slate-400">
+            The score grades the writing, not future views. It's for the AI's draft and doesn't change as you edit; the
+            limits check above does.
+          </p>
+        </div>
+      </details>
+    </div>
+  );
+}
+
+export default ScoreBreakdownSection;

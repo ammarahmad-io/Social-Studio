@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { apiFetch } from '../lib/api';
+import { MAX_COMPETITOR_REFS } from '../lib/competitorRefs';
 import type { PlatformSpecsMap, PostType } from '../types/specs';
 import type {
   AccountsListResponse,
@@ -282,7 +283,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const trimmed = url.trim();
     if (!trimmed) return;
     const current = get().competitorRefs;
-    if (!current.includes(trimmed)) {
+    if (!current.includes(trimmed) && current.length < MAX_COMPETITOR_REFS) {
       set({ competitorRefs: [...current, trimmed] });
     }
   },

@@ -1,5 +1,6 @@
-import { Languages, Link2, Plus, X } from 'lucide-react';
+import { AlertTriangle, Languages, Link2, Plus, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { MAX_COMPETITOR_REFS, shortRef } from '../../lib/competitorRefs';
 import { useStudioStore, type ContentLanguage } from '../../store/useStudioStore';
 
 const LANGUAGE_OPTIONS: { value: ContentLanguage; label: string; hint: string }[] = [
@@ -8,27 +9,21 @@ const LANGUAGE_OPTIONS: { value: ContentLanguage; label: string; hint: string }[
   { value: 'hinglish', label: 'Hinglish', hint: 'Hindi + English creator mix' },
 ];
 
-function shortRef(url: string): string {
-  try {
-    const u = new URL(url);
-    const path = u.pathname.length > 18 ? `${u.pathname.slice(0, 18)}…` : u.pathname;
-    return `${u.hostname.replace(/^www\./, '')}${path === '/' ? '' : path}`;
-  } catch {
-    return url;
-  }
-}
-
 export function DetailsCard() {
   const {
     caption,
     language,
     competitorRefs,
+    searchSettings,
     setCaption,
     setLanguage,
     addCompetitorRef,
     removeCompetitorRef,
+    setWorkspaceView,
   } = useStudioStore();
   const [refInput, setRefInput] = useState('');
+  const refsFull = competitorRefs.length >= MAX_COMPETITOR_REFS;
+  const searchOff = searchSettings?.preferred_provider === 'off';
 
   const handleAddRef = (e: FormEvent) => {
     e.preventDefault();
@@ -88,22 +83,48 @@ export function DetailsCard() {
           </div>
 
           <div className="space-y-1.5">
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-              <Link2 size={14} className="text-indigo-500" /> Competitor references
+            <span className="flex items-center justify-between text-xs font-semibold text-ink">
+              <span className="flex items-center gap-1.5">
+                <Link2 size={14} className="text-indigo-500" /> Competitor references
+              </span>
+              <span className={`font-normal ${refsFull ? 'text-indigo-600' : 'text-muted'}`}>
+                {competitorRefs.length}/{MAX_COMPETITOR_REFS}
+              </span>
             </span>
             <form onSubmit={handleAddRef} className="flex gap-2">
               <input
                 type="url"
                 value={refInput}
                 onChange={(e) => setRefInput(e.target.value)}
-                placeholder="Paste a video or post link"
+                placeholder={refsFull ? `Max ${MAX_COMPETITOR_REFS} links` : 'Paste a video or post link'}
                 aria-label="Competitor reference link"
-                className="input-light py-2 text-xs"
+                disabled={refsFull}
+                className="input-light py-2 text-xs disabled:cursor-not-allowed disabled:opacity-60"
               />
-              <button type="submit" className="btn-ghost shrink-0 px-3 py-2" aria-label="Add reference">
+              <button
+                type="submit"
+                disabled={refsFull}
+                className="btn-ghost shrink-0 px-3 py-2 disabled:cursor-not-allowed disabled:opacity-50"
+                aria-label="Add reference"
+              >
                 <Plus size={16} />
               </button>
             </form>
+            {searchOff && (
+              <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900">
+                <AlertTriangle size={13} className="mt-0.5 shrink-0 text-amber-600" />
+                <p>
+                  Web Search is off, so these links won't be read.{' '}
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceView('search')}
+                    className="font-semibold text-amber-800 underline hover:text-amber-950"
+                  >
+                    Turn it on
+                  </button>
+                </p>
+              </div>
+            )}
             {competitorRefs.length > 0 ? (
               <ul className="flex flex-wrap gap-1.5">
                 {competitorRefs.map((url) => (
@@ -125,7 +146,9 @@ export function DetailsCard() {
                 ))}
               </ul>
             ) : (
-              <p className="text-[11px] text-muted">The AI studies what made these posts work.</p>
+              <p className="text-[11px] text-muted">
+                Up to {MAX_COMPETITOR_REFS} links. The AI studies how these posts are packaged (titles, hooks, hashtags).
+              </p>
             )}
           </div>
         </div>

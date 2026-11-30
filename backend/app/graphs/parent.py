@@ -527,6 +527,7 @@ def strategy_node(state: MasterPipelineState) -> Dict[str, Any]:
             "spec_key": spec_key,
             "label": spec.label,
             "seo_score": seo_score,
+            "score_breakdown": res.get("score_breakdown"),
             "passed": bool(res.get("passed", False)),
             "revision_count": int(res.get("revision_count", 0)),
             "deterministic_violations": list(res.get("deterministic_violations") or []),

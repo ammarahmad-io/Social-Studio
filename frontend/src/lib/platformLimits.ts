@@ -121,6 +121,9 @@ export function getCaptionMetric(
   };
 }
 
+const YT_MIN_CHAPTERS = 3;
+const YT_MIN_CHAPTER_SEC = 10;
+
 export function validateTargetDraft(
   specKey: string,
   draft: EditableTargetDraft,
@@ -222,6 +225,14 @@ export function validateTargetDraft(
           errors.push('YouTube chapter timestamps must be in strictly ascending order.');
           break;
         }
+      }
+      // YouTube silently ignores chapters unless there are >= 3, each >= 10s (same rule as the backend).
+      if (parsedSecs.length < YT_MIN_CHAPTERS) {
+        errors.push(
+          `YouTube needs at least ${YT_MIN_CHAPTERS} chapters (found ${parsedSecs.length}); add more or remove them.`,
+        );
+      } else if (parsedSecs.some((s, i) => i > 0 && s - parsedSecs[i - 1] > 0 && s - parsedSecs[i - 1] < YT_MIN_CHAPTER_SEC)) {
+        errors.push(`Each YouTube chapter must be at least ${YT_MIN_CHAPTER_SEC} seconds long; merge the short ones.`);
       }
       if (
         typeof durationSec === 'number' &&

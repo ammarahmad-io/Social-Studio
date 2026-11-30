@@ -30,6 +30,10 @@ logger = logging.getLogger(__name__)
 
 MAX_REVISIONS = 2
 _TIMESTAMP_LINE_RE = re.compile(r"(?m)^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\b")
+_URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+_PLACEHOLDER_RE = re.compile(r"\[(?:link|url|insert[^\]]*|your [^\]]*)\]", re.IGNORECASE)
+YT_MIN_CHAPTERS = 3
+YT_MIN_CHAPTER_SEC = 10
 
 
 class SEOStrategyState(TypedDict, total=False):
@@ -77,6 +81,7 @@ def run_deterministic_checks(
     spec_key: str,
     draft: Dict[str, Any],
     content_brief: Optional[Dict[str, Any]] = None,
+    user_instructions: Optional[str] = None,
 ) -> List[str]:
     """Validate hard platform limits deterministically in pure Python before LLM scoring."""
     spec: Optional[PlatformPlacementSpec] = PLATFORM_SPECS_REGISTRY.get(spec_key)
@@ -164,6 +169,17 @@ def run_deterministic_checks(
                 violations.append("YouTube chapters must start at 00:00.")
             if any(seconds[i] <= seconds[i - 1] for i in range(1, len(seconds))):
                 violations.append("YouTube chapter timestamps must be in strictly ascending order.")
+            # YouTube silently ignores chapters unless there are >= 3, each >= 10s long.
+            if len(seconds) < YT_MIN_CHAPTERS:
+                violations.append(
+                    f"YouTube needs at least {YT_MIN_CHAPTERS} chapters (found {len(seconds)}); "
+                    "add more or remove the chapter list."
+                )
+            elif any(0 < seconds[i] - seconds[i - 1] < YT_MIN_CHAPTER_SEC for i in range(1, len(seconds))):
+                violations.append(
+                    f"Each YouTube chapter must be at least {YT_MIN_CHAPTER_SEC} seconds long; "
+                    "merge the short ones or remove the chapter list."
+                )
             duration_sec = (content_brief or {}).get("duration_sec")
             if isinstance(duration_sec, (int, float)) and duration_sec > 0:
                 if seconds[-1] > duration_sec + 5:
@@ -171,7 +187,35 @@ def run_deterministic_checks(
                         f"Final chapter timestamp ({seconds[-1]}s) exceeds video duration ({duration_sec}s)."
                     )
 
+    # 6. No invented links: every URL must come from the creator's notes (or the media itself).
+    allowed_text = " ".join(
+        [
+            user_instructions or "",
+            str((content_brief or {}).get("transcript_text") or ""),
+            str((content_brief or {}).get("ocr_text") or ""),
+        ]
+    ).lower()
+    copy_text = "\n".join([title, body, str(draft.get("pinned_comment") or "")])
+    for url in dict.fromkeys(_URL_RE.findall(copy_text)):
+        clean = url.rstrip(".,;:!?)]}'\"")
+        if clean.lower() not in allowed_text:
+            violations.append(
+                f"Link '{clean}' isn't in your notes or video. Remove invented links "
+                "(add real ones in Notes for the AI)."
+            )
+    if _PLACEHOLDER_RE.search(copy_text):
+        violations.append("Copy contains a placeholder like [link]; remove it or add the real link in your notes.")
+
     return violations
+
+
+def _format_duration(duration_sec: Any) -> Optional[str]:
+    if not isinstance(duration_sec, (int, float)) or duration_sec <= 0:
+        return None
+    total = int(round(duration_sec))
+    hours, rem = divmod(total, 3600)
+    minutes, seconds = divmod(rem, 60)
+    return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
 
 
 # --------------------------------------------------------------------------- #
@@ -217,7 +261,8 @@ Packaging & Copywriting Rules:
 - Match hashtag intent strictly to the actual format of the media (e.g., only use `#AITutorial`, `#Tutorial`, or `#HowTo` when the media actually walks through a step-by-step tutorial, never on a short feature announcement or hot take).
 - Honor the creator's `user_instructions` (promo codes, links, tone, mentions) if provided.
 - Match the requested language (`english`, `hinglish` natural Roman Hindi-English mix, or `auto` matching the brief).
-- For `youtube_long`, include chronological `00:00` chapters inside the description when chapters exist in `ContentBrief`.
+- NEVER invent URLs, video titles, playlists, "next video" links, or placeholders like [link]. Only use links that appear in `user_instructions`. If there are none, write no links at all (point to the pinned comment or channel instead).
+- For `youtube_long`, include chronological `00:00` chapters inside the description ONLY when `ContentBrief` has chapters AND you can give at least 3 chapters that are each at least 10 seconds long (YouTube ignores chapters otherwise). Merge very short chapters; for short videos with too few real sections, omit chapters entirely.
 - For `x_post`, keep the main `caption` strictly <= 280 characters total.
 """
 
@@ -323,7 +368,10 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
 
     # 1. Deterministic Python Checks (always authoritative)
     violations = run_deterministic_checks(
-        spec_key, draft_dict, content_brief=state.get("content_brief")
+        spec_key,
+        draft_dict,
+        content_brief=state.get("content_brief"),
+        user_instructions=state.get("user_instructions"),
     )
 
     # 2. LLM Rubric Scoring
@@ -336,6 +384,8 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
         f"Deterministic Hard-Limit Violations ({len(violations)}): {json.dumps(violations, ensure_ascii=False)}\n\n"
         f"Draft SEO Package:\n{json.dumps(draft_dict, ensure_ascii=False, indent=2)}\n\n"
         f"ContentBrief Facts (Ground Truth — check for unsupported claims):\n"
+        f"- video_length: {_format_duration(brief.get('duration_sec')) or 'unknown'} "
+        f"(a verified fact: mentioning this runtime, e.g. '2-minute', is NOT an unsupported claim)\n"
         f"- core_thesis: {brief.get('core_thesis', '')}\n"
         f"- key_points: {json.dumps(brief.get('key_points', []), ensure_ascii=False)}\n"
         f"- detected_hooks: {json.dumps(brief.get('detected_hooks', []), ensure_ascii=False)}\n"

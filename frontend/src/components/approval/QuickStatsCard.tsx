@@ -2,6 +2,7 @@ import { AlertCircle, Check, Lightbulb } from 'lucide-react';
 import type { TargetValidationResult } from '../../lib/platformLimits';
 import type { SEOTargetResult } from '../../types/media';
 import { ScoreRing } from '../ui/ScoreRing';
+import { ScoreBreakdownSection } from './ScoreBreakdownSection';
 
 interface QuickStatsCardProps {
   target?: SEOTargetResult;
@@ -54,6 +55,8 @@ export function QuickStatsCard({ target, validation }: QuickStatsCardProps) {
       ) : (
         <p className="text-xs text-slate-400">No AI score for this platform yet.</p>
       )}
+
+      {target && <ScoreBreakdownSection target={target} />}
 
       {(strengths.length > 0 || feedback.length > 0 || violations.length > 0) && (
         <div className="mt-4 space-y-3 border-t border-white/10 pt-4">

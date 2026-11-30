@@ -272,10 +272,16 @@ export interface PipelineMediaAsset {
   preview_url: string;
 }
 
+export type ScoreBreakdownKey = 'hook_and_title' | 'discoverability' | 'formatting' | 'factual_accuracy';
+
+/** Points per rubric category from the AI critic (absent on jobs created before this existed). */
+export type ScoreBreakdown = Record<ScoreBreakdownKey, { points: number; note: string }>;
+
 export interface SEOTargetResult {
   spec_key: string;
   label: string;
   seo_score: number;
+  score_breakdown?: ScoreBreakdown | null;
   passed: boolean;
   revision_count: number;
   publish_status?: string;

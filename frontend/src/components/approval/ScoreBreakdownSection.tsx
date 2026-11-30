@@ -51,8 +51,8 @@ export function ScoreBreakdownSection({ target }: { target: SEOTargetResult }) {
       {capped && (
         <p className="flex gap-1.5 rounded-lg bg-rose-500/10 px-2.5 py-2 text-[11px] leading-snug text-rose-200">
           <Info size={13} className="mt-px shrink-0" />
-          Score capped at {VIOLATION_SCORE_CAP} because the draft breaks {violationCount} platform limit
-          {violationCount > 1 ? 's' : ''}. Fix {violationCount > 1 ? 'them' : 'it'} below.
+          Score capped at {VIOLATION_SCORE_CAP} because the draft breaks {violationCount} hard rule
+          {violationCount > 1 ? 's' : ''} (platform limits or invented links). See below.
         </p>
       )}
 
@@ -77,8 +77,9 @@ export function ScoreBreakdownSection({ target }: { target: SEOTargetResult }) {
             ))}
           </ul>
           <p>
-            <b className="text-slate-100">Platform limits</b> (title length, hashtag count…) are checked by code, not AI.
-            Any broken limit fails the draft and caps the score at {VIOLATION_SCORE_CAP}.
+            <b className="text-slate-100">Hard rules</b> are checked by code, not AI: platform limits (title length,
+            hashtag count, YouTube chapters need 3+ entries of 10s+) and no links that aren't in your notes. Breaking
+            any fails the draft and caps the score at {VIOLATION_SCORE_CAP}.
           </p>
           <p>
             It <b className="text-slate-100">passes</b> at {PASS_SCORE}+ with no broken limits. Otherwise the AI rewrites

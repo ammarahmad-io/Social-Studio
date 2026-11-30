@@ -12,6 +12,11 @@ An open-source, self-hosted AI content studio for creators. It watches your medi
 ![React](https://img.shields.io/badge/React_19-61DAFB?logo=react&logoColor=black)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
+
+<a href="docs/demo.mp4"><img src="docs/screenshots/composer.png" alt="Social Studio composer" width="100%"></a>
+
+**[▶ Watch the 2-minute demo](docs/demo.mp4)**: upload → AI analysis → review → publish to YouTube
 
 </div>
 
@@ -43,6 +48,17 @@ Social Studio is built around one rule: **facts come from your media, style come
 | **Durable pipeline** | LangGraph with a Postgres checkpointer: close the tab mid-run and resume later from Recent Jobs |
 | **Publishing** | One-click YouTube publishing via OAuth (private / unlisted / public) |
 | **Bring your own storage** | Local disk or Cloudflare R2; secrets encrypted at rest |
+
+## Screenshots
+
+| AI pipeline running live | Approval Studio |
+|---|---|
+| ![Pipeline runner](docs/screenshots/pipeline.png) | ![Approval Studio](docs/screenshots/approval.png) |
+| Each stage streams in real time, with an *AI Insight* summary of what it understood. | Live platform preview, inline editing with limit checks, and the score breakdown with the critic's reasoning. |
+
+| Publish | |
+|---|---|
+| ![Publish page](docs/screenshots/publish.png) | Pick visibility, publish to every approved platform, and get the live links back. |
 
 ## How it works
 
@@ -217,6 +233,7 @@ Social-Studio/
 │       ├── components/     # Composer, Approval Studio, pipeline runner, UI kit
 │       ├── store/          # Zustand app state
 │       └── lib/            # Routing, platform limits, helpers
+├── docs/                   # Demo video & screenshots
 └── .github/workflows/ci.yml
 ```
 
@@ -256,3 +273,7 @@ Contributions are welcome!
 3. Open a pull request describing what changed and why.
 
 Adding a new platform? Start with its rules in `backend/app/specs/registry.py` and its output schema in `backend/app/specs/outputs.py`. The writer, critic and frontend limits are driven by those specs.
+
+## License
+
+[MIT](LICENSE) © 2026 Ammar Ahmad

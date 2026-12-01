@@ -17,10 +17,12 @@ import { useFreshComposerAfterFinish } from './hooks/useFreshComposerAfterFinish
 import { usePipelineRun } from './hooks/usePipelineRun';
 import { pathToView, VIEW_TITLES, viewToPath } from './lib/routes';
 import { AccountsPage } from './pages/AccountsPage';
+import { CompetitorsPage } from './pages/CompetitorsPage';
 import { JobsPage } from './pages/JobsPage';
 import { PublishPage } from './pages/PublishPage';
 import { SearchSettingsPage } from './pages/SearchSettingsPage';
 import { StoragePage } from './pages/StoragePage';
+import { useCompetitorsStore } from './store/useCompetitorsStore';
 import { useStudioStore } from './store/useStudioStore';
 
 function BackendOfflineBanner({ onRetry }: { onRetry: () => void }) {
@@ -98,13 +100,16 @@ export function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
 
+  const fetchCompetitors = useCompetitorsStore((s) => s.fetchCompetitors);
+
   const loadEverything = useCallback(() => {
     void fetchSpecs();
     void fetchStorageSettings();
     void fetchSearchSettings();
     void fetchRecentPosts();
     void fetchConnectedAccounts();
-  }, [fetchSpecs, fetchStorageSettings, fetchSearchSettings, fetchRecentPosts, fetchConnectedAccounts]);
+    void fetchCompetitors();
+  }, [fetchSpecs, fetchStorageSettings, fetchSearchSettings, fetchRecentPosts, fetchConnectedAccounts, fetchCompetitors]);
 
   useEffect(() => {
     loadEverything();
@@ -193,6 +198,9 @@ export function App() {
       break;
     case 'accounts':
       page = <AccountsPage />;
+      break;
+    case 'competitors':
+      page = <CompetitorsPage />;
       break;
     case 'storage':
       page = <StoragePage />;

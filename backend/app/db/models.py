@@ -95,6 +95,33 @@ class SEOPlaybookCache(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class CompetitorChannel(Base):
+    """A saved YouTube competitor channel. Stays until the creator removes it.
+
+    Its stats and AI analysis are cached (`analyzed_at`) and refreshed after
+    COMPETITOR_CACHE_HOURS, which also keeps stored YouTube API data fresh.
+    """
+
+    __tablename__ = "competitor_channels"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    platform: Mapped[str] = mapped_column(String(16), default="youtube", nullable=False)
+    channel_id: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    handle: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    avatar_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    subscriber_count: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    video_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    uploads_playlist_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    stats: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    top_videos: Mapped[Optional[List[Dict[str, Any]]]] = mapped_column(JSONB, nullable=True)
+    insights: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    analyzed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    analysis_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class MediaAsset(Base):
     """Uploaded media (images/videos) stored on R2 or Local Host, with preflight metadata."""
 

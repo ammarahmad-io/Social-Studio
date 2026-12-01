@@ -5,10 +5,12 @@ import {
   History,
   PenSquare,
   Play,
+  Target,
   UserRound,
   X,
   type LucideIcon,
 } from 'lucide-react';
+import { useCompetitorsStore } from '../../store/useCompetitorsStore';
 import { useStudioStore, type WorkspaceView } from '../../store/useStudioStore';
 
 interface SidebarProps {
@@ -91,6 +93,8 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
     error,
     loadingSpecs,
   } = useStudioStore();
+
+  const competitorCount = useCompetitorsStore((s) => s.competitors.length);
 
   const go = (view: WorkspaceView) => {
     setWorkspaceView(view);
@@ -183,6 +187,13 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
             active={workspaceView === 'accounts'}
             badge={connectedAccounts.length}
             onClick={() => go('accounts')}
+          />
+          <NavButton
+            icon={Target}
+            label="Competitors"
+            active={workspaceView === 'competitors'}
+            badge={competitorCount}
+            onClick={() => go('competitors')}
           />
           <NavButton icon={HardDrive} label="Storage" active={workspaceView === 'storage'} onClick={() => go('storage')} />
           <NavButton icon={Globe} label="Web Search" active={workspaceView === 'search'} onClick={() => go('search')} />

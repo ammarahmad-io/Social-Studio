@@ -79,6 +79,8 @@ async def publish_post_targets(
     if not targets and post.targets:
         targets = list(post.targets)
 
+    # Platforms the creator skipped at approval are never published.
+    targets = [t for t in targets if t.publish_status != "skipped"]
     if payload.placement_keys:
         requested = set(payload.placement_keys)
         selected_targets = [t for t in targets if t.spec_key in requested]

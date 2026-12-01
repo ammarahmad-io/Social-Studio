@@ -240,6 +240,8 @@ class MasterPipelineState(TypedDict, total=False):
     language: str
     user_instructions: str
     competitor_refs: List[str]
+    # Saved competitor channels for this run: None = all enabled, [] = none.
+    competitor_channel_ids: Optional[List[str]]
     force_refresh_playbook: bool
     skip_ingestion: bool
 

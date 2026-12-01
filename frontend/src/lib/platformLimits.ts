@@ -227,11 +227,16 @@ export function validateTargetDraft(
         }
       }
       // YouTube silently ignores chapters unless there are >= 3, each >= 10s (same rule as the backend).
-      if (parsedSecs.length < YT_MIN_CHAPTERS) {
+      // Long-form only: Shorts don't show chapters at all, so they must never block approval.
+      const isLongForm = specKey === 'youtube_long';
+      const hasTooShortChapter = parsedSecs.some(
+        (s, i) => i > 0 && s - parsedSecs[i - 1] > 0 && s - parsedSecs[i - 1] < YT_MIN_CHAPTER_SEC,
+      );
+      if (isLongForm && parsedSecs.length < YT_MIN_CHAPTERS) {
         errors.push(
           `YouTube needs at least ${YT_MIN_CHAPTERS} chapters (found ${parsedSecs.length}); add more or remove them.`,
         );
-      } else if (parsedSecs.some((s, i) => i > 0 && s - parsedSecs[i - 1] > 0 && s - parsedSecs[i - 1] < YT_MIN_CHAPTER_SEC)) {
+      } else if (isLongForm && hasTooShortChapter) {
         errors.push(`Each YouTube chapter must be at least ${YT_MIN_CHAPTER_SEC} seconds long; merge the short ones.`);
       }
       if (

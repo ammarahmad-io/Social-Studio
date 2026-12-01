@@ -1,6 +1,7 @@
 import { AlertTriangle, Languages, Link2, Plus, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { MAX_COMPETITOR_REFS, shortRef } from '../../lib/competitorRefs';
+import { SavedCompetitorsPicker } from './SavedCompetitorsPicker';
 import { useStudioStore, type ContentLanguage } from '../../store/useStudioStore';
 
 const LANGUAGE_OPTIONS: { value: ContentLanguage; label: string; hint: string }[] = [
@@ -151,6 +152,8 @@ export function DetailsCard() {
               </p>
             )}
           </div>
+
+          <SavedCompetitorsPicker />
         </div>
       </div>
     </section>

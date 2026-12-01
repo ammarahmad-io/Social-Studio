@@ -19,6 +19,7 @@ from app.db.models import MediaAsset, Post, PostTarget
 from app.db.session import get_db
 from app.graphs.checkpointer import checkpointer_manager
 from app.graphs.state import MasterPipelineState
+from app.services.preflight import split_placements_by_media_fit
 from app.services.storage import delete_stored_object, get_active_storage_config
 from app.specs.outputs import normalize_to_editor_fields
 from app.specs.registry import PLATFORM_SPECS_REGISTRY
@@ -40,6 +41,8 @@ class PipelineStartRequest(BaseModel):
     language: Literal["auto", "english", "hinglish"] = "auto"
     user_instructions: Optional[str] = None
     competitor_refs: List[str] = Field(default_factory=list)
+    # Saved competitor channels to learn from (None = all enabled, [] = none).
+    competitor_channel_ids: Optional[List[str]] = None
     force_refresh_playbook: bool = False
     skip_ingestion: bool = False
 
@@ -48,6 +51,8 @@ class PipelineResumeRequest(BaseModel):
     action: Literal["approve", "regenerate"]
     edited_targets: Optional[Dict[str, Dict[str, Any]]] = None
     feedback: Optional[str] = None
+    # Placements to leave out of this post when approving (they won't be published).
+    skipped_targets: List[str] = Field(default_factory=list)
 
 
 def _sse_frame(event_name: str, data: Dict[str, Any]) -> str:
@@ -239,6 +244,21 @@ def start_pipeline(
             )
         ordered_assets.append(asset)
 
+    # Only write copy for platforms the media can actually be posted to (format, size,
+    # resolution, duration, file count). The rest are reported back as skipped.
+    requested_placements = list(dict.fromkeys(payload.target_placements))
+    target_placements, skipped_placements = split_placements_by_media_fit(
+        ordered_assets, requested_placements
+    )
+    if not target_placements:
+        reasons = "; ".join(
+            f"{s['label']}: {' '.join(s['issues'])}" for s in skipped_placements
+        )
+        raise HTTPException(
+            status_code=400,
+            detail=f"Your media can't be posted to any selected platform. {reasons}",
+        )
+
     clean_refs = [u.strip() for u in payload.competitor_refs if u and u.strip()]
     instructions = (payload.user_instructions or "").strip()
 
@@ -273,7 +293,7 @@ def start_pipeline(
 
     # Ensure placeholder PostTarget rows exist so target_placements survive restarts
     existing_keys = {t.spec_key for t in (post.targets or [])}
-    for spec_key in payload.target_placements:
+    for spec_key in target_placements:
         if spec_key not in existing_keys:
             db.add(
                 PostTarget(
@@ -292,10 +312,11 @@ def start_pipeline(
         "thread_id": post.thread_id,
         "asset_ids": [str(a.id) for a in ordered_assets],
         "post_type": payload.post_type,
-        "target_placements": list(dict.fromkeys(payload.target_placements)),
+        "target_placements": list(target_placements),
         "language": payload.language,
         "user_instructions": instructions,
         "competitor_refs": clean_refs,
+        "competitor_channel_ids": payload.competitor_channel_ids,
         "force_refresh_playbook": bool(payload.force_refresh_playbook),
         "skip_ingestion": bool(payload.skip_ingestion),
         "pipeline_halted": False,
@@ -310,6 +331,8 @@ def start_pipeline(
         "post_id": str(post.id),
         "thread_id": post.thread_id,
         "status": "queued",
+        "target_placements": list(target_placements),
+        "skipped_placements": skipped_placements,
     }
 
 
@@ -605,6 +628,7 @@ async def resume_pipeline(
         "action": payload.action,
         "edited_targets": payload.edited_targets or {},
         "feedback": (payload.feedback or "").strip(),
+        "skipped_targets": list(payload.skipped_targets or []) if payload.action == "approve" else [],
     }
 
     try:

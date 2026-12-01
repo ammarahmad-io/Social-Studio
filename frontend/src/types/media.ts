@@ -205,6 +205,8 @@ export interface ResearchContext {
   sources: ResearchSource[];
   /** Per competitor link: did the AI actually read it? Only present when links were pasted. */
   reference_checks?: ReferenceCheck[];
+  /** Saved competitor channels this run learned from (creator-specific, never cached for others). */
+  competitor_channels?: RunCompetitorChannel[];
 }
 
 export interface ReferenceCheck {
@@ -361,10 +363,19 @@ export interface RecentPipelinePost {
   preview_title: string;
 }
 
+/** A selected platform the uploaded media can't be posted to (left out of the run). */
+export interface SkippedPlacement {
+  spec_key: string;
+  label: string;
+  issues: string[];
+}
+
 export interface PipelineStartResponse {
   post_id: string;
   thread_id: string;
   status: string;
+  target_placements?: string[];
+  skipped_placements?: SkippedPlacement[];
 }
 
 export interface PipelineStateResponse {
@@ -437,4 +448,65 @@ export interface PublishPostResponse {
   post_id: string;
   post_status: string;
   results: PublishTargetResult[];
+}
+
+// --------------------------------------------------------------------------- //
+// Saved competitor channels (YouTube)
+// --------------------------------------------------------------------------- //
+export interface CompetitorVideo {
+  video_id: string;
+  title: string;
+  tags?: string[];
+  views: number;
+  outlier_score: number | null;
+  is_short: boolean;
+  duration_sec?: number;
+  published_at?: string | null;
+  thumbnail_url?: string | null;
+}
+
+export interface CompetitorInsights {
+  summary: string;
+  title_patterns: string[];
+  hook_and_description_patterns: string[];
+  tag_and_hashtag_patterns: string[];
+  format_notes: string[];
+}
+
+export interface CompetitorChannel {
+  id: string;
+  platform: string;
+  channel_id: string;
+  handle: string | null;
+  title: string;
+  avatar_url: string | null;
+  channel_url: string;
+  subscriber_count: number | null;
+  video_count: number | null;
+  enabled: boolean;
+  stats: { videos_sampled: number; median_views: number; shorts_share: number; uploads_per_week: number } | null;
+  top_videos: CompetitorVideo[];
+  insights: CompetitorInsights | null;
+  analyzed_at: string | null;
+  analysis_error: string | null;
+  created_at: string | null;
+}
+
+export interface CompetitorsListResponse {
+  competitors: CompetitorChannel[];
+  has_api_key: boolean;
+  max_saved: number;
+  max_per_run: number;
+  cache_hours: number;
+}
+
+/** What a run actually used from a saved channel (stored in research_context.competitor_channels). */
+export interface RunCompetitorChannel {
+  channel_id: string;
+  title: string;
+  handle: string | null;
+  median_views: number | null;
+  insights: CompetitorInsights;
+  /** topic_match: false means nothing on this topic was found, so these are the channel's overall best. */
+  examples: { title: string; views: number | null; outlier_score: number | null; video_id: string; topic_match?: boolean }[];
 }

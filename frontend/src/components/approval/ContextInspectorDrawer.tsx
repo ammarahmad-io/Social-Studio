@@ -1,4 +1,5 @@
 import type { ContentBrief, ResearchContext, ResearchTelemetry } from '../../types/media';
+import { CompetitorChannelsCard } from './CompetitorChannelsCard';
 import { CompetitorLinksCard } from './CompetitorLinksCard';
 
 interface ContextInspectorDrawerProps {
@@ -25,6 +26,7 @@ export function ContextInspectorDrawer({
   const thingsToAvoid = researchContext?.things_to_avoid ?? [];
   const competitorTakeaways = researchContext?.competitor_structural_takeaways ?? [];
   const referenceChecks = researchContext?.reference_checks ?? [];
+  const competitorChannels = researchContext?.competitor_channels ?? [];
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-[#120f26]/45 backdrop-blur-sm">
@@ -193,6 +195,12 @@ export function ContextInspectorDrawer({
                         <li key={i}>{item}</li>
                       ))}
                     </ul>
+                  </div>
+                )}
+
+                {competitorChannels.length > 0 && (
+                  <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3">
+                    <CompetitorChannelsCard channels={competitorChannels} detailed />
                   </div>
                 )}
 

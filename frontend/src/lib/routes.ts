@@ -7,6 +7,7 @@ export const VIEW_PATHS: Record<WorkspaceView, string> = {
   publish: '/publish',
   jobs: '/jobs',
   accounts: '/accounts',
+  competitors: '/settings/competitors',
   storage: '/settings/storage',
   search: '/settings/search',
 };
@@ -17,6 +18,7 @@ export const VIEW_TITLES: Record<WorkspaceView, string> = {
   publish: 'Publish',
   jobs: 'Recent Jobs',
   accounts: 'Accounts',
+  competitors: 'Competitors',
   storage: 'Storage',
   search: 'Web Search',
 };

@@ -86,6 +86,13 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:5173"
     YOUTUBE_DEFAULT_CATEGORY_ID: str = "22"
 
+    # Saved competitor channels (YouTube Data API v3, read-only API key)
+    YOUTUBE_API_KEY: str | None = None
+    COMPETITOR_MAX_SAVED: int = 5
+    COMPETITOR_MAX_PER_RUN: int = 3
+    COMPETITOR_CACHE_HOURS: int = 24
+    COMPETITOR_VIDEOS_SAMPLED: int = 50
+
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",
         env_file_encoding="utf-8",
@@ -120,6 +127,7 @@ class Settings(BaseSettings):
         "LANGSMITH_API_KEY",
         "GOOGLE_CLIENT_ID",
         "GOOGLE_CLIENT_SECRET",
+        "YOUTUBE_API_KEY",
         mode="before",
     )
     @classmethod

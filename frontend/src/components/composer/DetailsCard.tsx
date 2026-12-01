@@ -50,10 +50,15 @@ export function DetailsCard() {
             value={caption}
             onChange={(e) => setCaption(e.target.value)}
             rows={5}
-            placeholder="e.g. Testing 5 budget earbuds under ₹2000. Keep it energetic, mention code TECH20 in the description, and focus on 'best budget earbuds'."
+            placeholder={
+              'e.g. My focus is the price comparison, not the unboxing. Keep it energetic and mention code TECH20.\nTitle: "I Tested 5 Budget Earbuds Under ₹2000"'
+            }
             className="input-light resize-y leading-relaxed"
           />
-          <p className="text-[11px] text-muted">Topic, tone, key points, links or a call-to-action. Anything helps.</p>
+          <p className="text-[11px] text-muted">
+            Your focus comes first: the AI centres the title and description on it. For an exact title, write{' '}
+            <code className="rounded bg-indigo-50 px-1 text-indigo-700">Title: "…"</code>. Leave empty to let the AI decide.
+          </p>
         </div>
 
         <div className="space-y-5 lg:col-span-2">

@@ -284,6 +284,8 @@ export interface SEOTargetResult {
   label: string;
   seo_score: number;
   score_breakdown?: ScoreBreakdown | null;
+  /** Critic's check of the creator's notes (focus/title). null/undefined when no notes were given. */
+  follows_creator_direction?: boolean | null;
   passed: boolean;
   revision_count: number;
   publish_status?: string;

@@ -153,6 +153,14 @@ class CriticVerdict(BaseModel):
         description="Points per rubric category; seo_score should equal their sum",
     )
     seo_score: int = Field(..., ge=0, le=100, description="Overall packaging & SEO quality score from 0 to 100")
+    follows_creator_direction: Optional[bool] = Field(
+        default=None,
+        description="Only when creator instructions are given: True if the draft follows their focus/angle/title request",
+    )
+    creator_direction_feedback: str = Field(
+        default="",
+        description="If follows_creator_direction is False: one sentence on what the creator asked for and what to change",
+    )
     passed: bool = Field(..., description="True if ready for creator approval; False if it needs revision")
     strengths: List[str] = Field(default_factory=list, description="2-3 concise strengths of the draft")
     feedback: List[str] = Field(

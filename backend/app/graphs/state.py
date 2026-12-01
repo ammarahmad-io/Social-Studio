@@ -71,6 +71,7 @@ class VideoIngestionState(TypedDict, total=False):
     duration_sec: Optional[float]
     aspect_ratio: Optional[str]
     post_type: str
+    user_instructions: Optional[str]  # creator's focus/angle: steers the brief's emphasis
 
     # Working fields
     work_dir: str

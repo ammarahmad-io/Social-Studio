@@ -19,6 +19,7 @@ from langgraph.graph import END, START, StateGraph
 from app.config import settings
 from app.services.llm import invoke_structured_with_telemetry
 from app.services.competitor_insights import playbook_lines
+from app.services.creator_direction import extract_requested_title, normalize_title
 from app.specs.outputs import (
     SCORE_RUBRIC_MAX,
     CriticVerdict,
@@ -33,6 +34,7 @@ MAX_REVISIONS = 2
 _TIMESTAMP_LINE_RE = re.compile(r"(?m)^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\b")
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _PLACEHOLDER_RE = re.compile(r"\[(?:link|url|insert[^\]]*|your [^\]]*)\]", re.IGNORECASE)
+CREATOR_DIRECTION_SCORE_CAP = 75  # below the 80 pass mark, so ignoring the creator triggers a rewrite
 YT_MIN_CHAPTERS = 3
 YT_MIN_CHAPTER_SEC = 10
 
@@ -56,6 +58,7 @@ class SEOStrategyState(TypedDict, total=False):
     # Outputs & telemetry
     seo_score: int
     score_breakdown: Optional[Dict[str, Dict[str, Any]]]
+    follows_creator_direction: Optional[bool]
     passed: bool
     editor_fields: Dict[str, Any]
     llm_telemetry: Dict[str, Any]
@@ -207,6 +210,16 @@ def run_deterministic_checks(
     if _PLACEHOLDER_RE.search(copy_text):
         violations.append("Copy contains a placeholder like [link]; remove it or add the real link in your notes.")
 
+    # 7. The creator asked for an exact title (in quotes): use it verbatim when it fits the platform.
+    requested_title = extract_requested_title(user_instructions)
+    if (
+        requested_title
+        and spec.max_title_length is not None
+        and len(requested_title) <= spec.max_title_length
+        and normalize_title(title) != normalize_title(requested_title)
+    ):
+        violations.append(f'Use the exact title the creator asked for: "{requested_title}".')
+
     return violations
 
 
@@ -254,6 +267,12 @@ Target Placement Rules (STRICT HARD LIMITS from registry.py):
 - Max Hashtags: {spec.max_hashtags} (all hashtags MUST start with '#' and have ZERO spaces, e.g. #ClaudeAI)
 - YouTube Keyword Tags (if applicable): total combined length <= 500 chars, NO '#' prefix.
 
+CREATOR DIRECTION COMES FIRST (when `user_instructions` are provided):
+- If the creator states a focus, angle, audience, tone, keywords, CTA or title idea, that direction OVERRIDES the ContentBrief's default emphasis and the playbook. Center the title, opening line and description on THEIR focus.
+- An EXACT TITLE REQUESTED must be used word for word (only shorten it if it exceeds the platform's title limit).
+- The playbook and competitor patterns only fill in what the creator did not specify.
+- Facts still come only from the ContentBrief and the creator's notes: if their focus is barely covered in the video, lead with it using what IS said, never invent details.
+
 STRICT CONTENT vs. PACKAGING BOUNDARY (NON-NEGOTIABLE):
 - WHAT YOU SAY (Facts, claims, product names, features, numbers, stories): Must come 100% from `ContentBrief` and `user_instructions`. NEVER invent or import external facts, benchmarks, prices, or features that are not in the media or user instructions.
 - HOW YOU PACKAGE IT (Title structure, first-line hook layout, description formatting, hashtag count/style, CTA format): Follow the Stage 3A SEO & Packaging Playbook (`ResearchContext` fields: `title_formulas`, `description_structure`, `hashtag_and_tag_strategy`, `hook_and_cta_patterns`, `competitor_structural_takeaways`, `competitor_channel_patterns`) and strictly avoid everything listed in `things_to_avoid`.
@@ -287,6 +306,10 @@ Score the generated {spec.label} SEO draft on a 0-100 rubric:
 - Strict factual grounding in ContentBrief + user_instructions (zero invented claims) (20 pts)
 
 Fill `score_breakdown` with the points you gave each category (`hook_and_title` 0-30, `discoverability` 0-25, `formatting` 0-25, `factual_accuracy` 0-20) plus one short, plain-English sentence per category (`*_note`) saying why. `seo_score` MUST equal the sum of the four category points.
+
+CREATOR DIRECTION (only when Creator Instructions are given):
+- Set `follows_creator_direction`: True if the draft centers on the creator's stated focus/angle/audience and uses any exact title they requested; False if it ignores or dilutes it (then explain in `creator_direction_feedback`). Leave it null when there are no instructions.
+- The creator's direction outranks the playbook. Never deduct points because a creator-requested title, angle or tone differs from the playbook formulas.
 
 Rules:
 - If `deterministic_violations` is non-empty, you MUST set `passed = False` and include clear instructions to fix every violation.
@@ -323,9 +346,18 @@ def strategist_node(state: SEOStrategyState) -> Dict[str, Any]:
         )
 
     playbook = _extract_packaging_playbook(state.get("research_context"))
+    notes = (state.get("user_instructions") or "").strip()
+    requested_title = extract_requested_title(notes)
+    direction_section = (
+        f"CREATOR DIRECTION (follow this first; it overrides the default emphasis and the playbook):\n{notes}\n"
+        + (f'EXACT TITLE REQUESTED: "{requested_title}" (use it word for word)\n' if requested_title else "")
+        + "\n"
+        if notes
+        else "Creator Instructions: None (use the ContentBrief's main point and the playbook).\n\n"
+    )
     user_prompt = (
         f"Language: {state.get('language', 'auto')}\n"
-        f"Creator Instructions (Ground Truth for User Preferences/Claims): {state.get('user_instructions') or 'None'}\n\n"
+        f"{direction_section}"
         f"ContentBrief (ONLY source of subject facts, claims, features, numbers, and stories):\n"
         f"{json.dumps(state.get('content_brief') or {}, ensure_ascii=False, indent=2)}\n\n"
         f"Stage 3A SEO & Packaging Playbook (HOW to package — title formulas, structure, hashtags, hooks, things to avoid):\n"
@@ -430,7 +462,21 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
         passed = False
         seo_score = min(seo_score, 65)
 
-    feedback = list(violations) + [f for f in verdict.feedback if f not in violations]
+    # The creator's own direction is a gate too: ignoring it forces a rewrite.
+    has_notes = bool((state.get("user_instructions") or "").strip())
+    follows_direction = verdict.follows_creator_direction if has_notes else None
+    direction_feedback: List[str] = []
+    if follows_direction is False:
+        passed = False
+        seo_score = min(seo_score, CREATOR_DIRECTION_SCORE_CAP)
+        direction_feedback = [
+            verdict.creator_direction_feedback.strip()
+            or "Rewrite to follow the creator's stated focus and title request."
+        ]
+
+    feedback = direction_feedback + list(violations) + [
+        f for f in verdict.feedback if f not in violations and f not in direction_feedback
+    ]
 
     combined_fallback = bool(prev_tel.get("fallback_triggered") or tel.get("fallback_triggered"))
     merged_tel = {
@@ -445,6 +491,7 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
         "deterministic_violations": violations,
         "seo_score": seo_score,
         "score_breakdown": score_breakdown,
+        "follows_creator_direction": follows_direction,
         "passed": passed,
         "critic_strengths": verdict.strengths,
         "critic_feedback": feedback,

@@ -209,6 +209,7 @@ def ingest_node(state: MasterPipelineState) -> Dict[str, Any]:
                 duration_sec=primary.duration_sec,
                 aspect_ratio=aspect_ratio,
                 post_type=post_type,
+                user_instructions=user_instructions,
             )
             verdict = str(res.get("verdict") or "bad_transcript")
             llm_tel = res.get("llm_telemetry") or {}
@@ -574,6 +575,7 @@ def strategy_node(state: MasterPipelineState) -> Dict[str, Any]:
             "label": spec.label,
             "seo_score": seo_score,
             "score_breakdown": res.get("score_breakdown"),
+            "follows_creator_direction": res.get("follows_creator_direction"),
             "passed": bool(res.get("passed", False)),
             "revision_count": int(res.get("revision_count", 0)),
             "deterministic_violations": list(res.get("deterministic_violations") or []),

@@ -22,6 +22,7 @@ import type {
   SearchSettings,
   SearchSettingsUpdate,
   SEOTargetResult,
+  SkippedPlacement,
   SocialAccountSummary,
   StorageSettings,
   StorageSettingsUpdate,
@@ -197,6 +198,8 @@ interface StudioState {
   pipelineSteps: Record<PipelineStepKey, PipelineStepState>;
   pipelineMessage: string | null;
   pipelineError: string | null;
+  /** Platforms the last run left out because the media can't be posted there. */
+  skippedPlacements: SkippedPlacement[];
   pipelineStartedAt: number | null;
   pipelineFinishedAt: number | null;
   pipelineTargets: Record<string, SEOTargetResult>;
@@ -218,6 +221,7 @@ interface StudioState {
     regenerationCount?: number;
     pipelineStartedAt?: number | null;
     pipelineFinishedAt?: number | null;
+    skippedPlacements?: SkippedPlacement[];
   }) => void;
   resetPipelineSteps: () => void;
   updatePipelineStep: (step: PipelineStepKey, patch: Partial<PipelineStepState>) => void;
@@ -449,6 +453,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   pipelineStatus: 'idle',
   pipelineSteps: createInitialPipelineSteps(),
   pipelineMessage: null,
+  skippedPlacements: [],
   pipelineError: null,
   pipelineStartedAt: null,
   pipelineFinishedAt: null,
@@ -472,6 +477,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       pipelineSteps: createInitialPipelineSteps(),
       pipelineError: null,
       pipelineMessage: null,
+      skippedPlacements: [],
     }),
 
   updatePipelineStep: (step, patch) =>
@@ -812,6 +818,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       pipelineSteps: createInitialPipelineSteps(),
       pipelineMessage: null,
       pipelineError: null,
+      skippedPlacements: [],
       pipelineStartedAt: null,
       pipelineFinishedAt: null,
       pipelineTargets: {},

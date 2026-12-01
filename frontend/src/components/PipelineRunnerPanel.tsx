@@ -160,6 +160,7 @@ export function PipelineRunnerPanel() {
     pipelineSteps,
     pipelineMessage,
     pipelineError,
+    skippedPlacements,
     pipelineTargets,
     latestContentBrief,
     setWorkspaceView,
@@ -254,6 +255,17 @@ export function PipelineRunnerPanel() {
       </ol>
 
       {pipelineError && <PipelineErrorBox raw={pipelineError} />}
+
+      {skippedPlacements.length > 0 && pipelineStatus !== 'idle' && (
+        <div className="rounded-2xl border border-white/10 bg-white/[0.05] p-3 text-xs leading-relaxed text-slate-300" role="note">
+          {skippedPlacements.map((s) => (
+            <p key={s.spec_key}>
+              <span className="font-semibold text-slate-100">Skipped {s.label}</span>: your media can't be posted
+              there. <span className="text-slate-400">{s.issues.join(' ')}</span>
+            </p>
+          ))}
+        </div>
+      )}
 
       {pipelineStatus === 'halted' && pipelineMessage && (
         <div className="rounded-2xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-100">

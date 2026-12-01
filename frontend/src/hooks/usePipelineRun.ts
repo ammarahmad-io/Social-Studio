@@ -102,7 +102,15 @@ export function usePipelineRun() {
       });
 
       const s = useStudioStore.getState();
-      s.setPipelineMeta({ activePostId: startRes.post_id, activeThreadId: startRes.thread_id });
+      s.setPipelineMeta({
+        activePostId: startRes.post_id,
+        activeThreadId: startRes.thread_id,
+        skippedPlacements: startRes.skipped_placements ?? [],
+      });
+      // The run only covers platforms the media fits; keep the selection in sync with it.
+      if (startRes.target_placements && startRes.target_placements.length > 0) {
+        useStudioStore.setState({ selectedPlacements: startRes.target_placements });
+      }
       void s.fetchRecentPosts(); // the new job appears in Recent Jobs immediately ("Queued")
       s.setRestoredMediaAssets(
         runAssets.map((a, idx) => ({

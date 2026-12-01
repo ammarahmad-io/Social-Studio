@@ -361,10 +361,19 @@ export interface RecentPipelinePost {
   preview_title: string;
 }
 
+/** A selected platform the uploaded media can't be posted to (left out of the run). */
+export interface SkippedPlacement {
+  spec_key: string;
+  label: string;
+  issues: string[];
+}
+
 export interface PipelineStartResponse {
   post_id: string;
   thread_id: string;
   status: string;
+  target_placements?: string[];
+  skipped_placements?: SkippedPlacement[];
 }
 
 export interface PipelineStateResponse {

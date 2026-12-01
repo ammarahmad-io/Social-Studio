@@ -1,10 +1,12 @@
-import { ArrowRight, Check, Circle, LoaderCircle, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Check, Circle, LoaderCircle, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import {
   canStartPipeline,
   getCompatiblePlacements,
+  getMediaMisfits,
   getReadinessChecklist,
 } from '../../lib/pipelineReadiness';
+import { placementDisplayName } from '../../lib/platformMeta';
 import { useStudioStore } from '../../store/useStudioStore';
 
 interface StartBarProps {
@@ -17,13 +19,19 @@ export function StartBar({ onStart }: StartBarProps) {
   const [forceRefresh, setForceRefresh] = useState(false);
 
   const isRunning = pipelineStatus === 'running';
+  const confirmedAssets = uploadedAssets.filter((a) => a.upload_status === 'confirmed');
+  const compatible = getCompatiblePlacements(selectedPlacements, specs, postType);
+  // Platforms the media can't be posted to are skipped by the pipeline, so tell the user up front.
+  const misfits = getMediaMisfits(compatible, confirmedAssets);
+  const fittingCount = compatible.length - misfits.length;
   const readinessInput = {
-    confirmedAssetCount: uploadedAssets.filter((a) => a.upload_status === 'confirmed').length,
-    compatiblePlacementCount: getCompatiblePlacements(selectedPlacements, specs, postType).length,
+    confirmedAssetCount: confirmedAssets.length,
+    compatiblePlacementCount: fittingCount,
     postType,
     uploading,
     isRunning,
     backendOnline: !error,
+    mediaFitsNone: compatible.length > 0 && fittingCount === 0,
   };
   const checklist = getReadinessChecklist(readinessInput);
   const ready = canStartPipeline(readinessInput) && !isResuming;
@@ -46,6 +54,26 @@ export function StartBar({ onStart }: StartBarProps) {
             </li>
           ))}
         </ul>
+        {misfits.length > 0 && !isRunning && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" role="note">
+            <p className="flex items-center gap-1.5 font-semibold">
+              <AlertTriangle size={13} className="text-amber-600" />
+              {fittingCount > 0
+                ? `Will be skipped (your media doesn't fit):`
+                : "Your media doesn't fit these platforms:"}
+            </p>
+            <ul className="mt-1 space-y-0.5">
+              {misfits.map((m) => (
+                <li key={m.spec_key}>
+                  <b>{placementDisplayName(m.spec_key, specs[m.spec_key])}</b>:{' '}
+                  {m.issues.map((issue) => (
+                    <span key={issue}>{issue}</span>
+                  ))}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-muted hover:text-ink">
           <input
             type="checkbox"

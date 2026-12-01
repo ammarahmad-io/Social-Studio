@@ -660,12 +660,33 @@ def finalize_approved_node(state: MasterPipelineState) -> Dict[str, Any]:
         k: dict(v) for k, v in (state.get("generated_targets") or {}).items()
     }
 
+    # Platforms the creator chose not to post to (e.g. the media doesn't fit Instagram).
+    # Ignore a skip list that would leave nothing to publish.
+    skipped = {str(k) for k in (decision.get("skipped_targets") or [])} & set(generated_targets)
+    if skipped and skipped >= set(generated_targets):
+        skipped = set()
+
     db = SessionLocal()
     try:
         post = db.get(Post, post_uuid)
 
+        for spec_key in skipped:
+            generated_targets.pop(spec_key, None)
+            skipped_row = db.execute(
+                select(PostTarget).where(
+                    PostTarget.post_id == post_uuid, PostTarget.spec_key == spec_key
+                )
+            ).scalar_one_or_none()
+            if skipped_row is not None:
+                skipped_row.publish_status = "skipped"
+
         # Merge any edits from the approval editor into both generated_targets and PostTarget rows
-        all_spec_keys = list(dict.fromkeys(list(generated_targets.keys()) + list(edited_targets.keys())))
+        all_spec_keys = list(
+            dict.fromkeys(
+                list(generated_targets.keys())
+                + [k for k in edited_targets.keys() if k not in skipped]
+            )
+        )
         for spec_key in all_spec_keys:
             spec = PLATFORM_SPECS_REGISTRY.get(spec_key)
             is_youtube = spec_key in ("youtube_long", "youtube_shorts") or (

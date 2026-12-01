@@ -48,6 +48,8 @@ class PipelineResumeRequest(BaseModel):
     action: Literal["approve", "regenerate"]
     edited_targets: Optional[Dict[str, Dict[str, Any]]] = None
     feedback: Optional[str] = None
+    # Placements to leave out of this post when approving (they won't be published).
+    skipped_targets: List[str] = Field(default_factory=list)
 
 
 def _sse_frame(event_name: str, data: Dict[str, Any]) -> str:
@@ -605,6 +607,7 @@ async def resume_pipeline(
         "action": payload.action,
         "edited_targets": payload.edited_targets or {},
         "feedback": (payload.feedback or "").strip(),
+        "skipped_targets": list(payload.skipped_targets or []) if payload.action == "approve" else [],
     }
 
     try:

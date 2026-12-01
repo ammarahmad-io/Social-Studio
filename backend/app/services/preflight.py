@@ -212,6 +212,56 @@ def evaluate_placements(meta: Dict[str, Any], spec_keys: List[str]) -> Dict[str,
     return results
 
 
+def _asset_metadata(asset: Any) -> Dict[str, Any]:
+    """Preflight metadata for a stored MediaAsset (falls back to its columns)."""
+    report = getattr(asset, "preflight_report", None)
+    stored = report.get("metadata") if isinstance(report, dict) else None
+    if isinstance(stored, dict) and stored.get("mime_type"):
+        return stored
+    mime = str(asset.mime_type or "")
+    media_type = "video" if mime.startswith("video/") else "image" if mime.startswith("image/") else "document"
+    return {
+        "media_type": media_type,
+        "mime_type": mime,
+        "file_size_bytes": asset.file_size_bytes,
+        "width": asset.width,
+        "height": asset.height,
+        "duration_sec": asset.duration_sec,
+        "fps": asset.fps,
+    }
+
+
+def split_placements_by_media_fit(
+    assets: List[Any], spec_keys: List[str]
+) -> Tuple[List[str], List[Dict[str, Any]]]:
+    """Split placements into those the media can be posted to, and those it can't.
+
+    Returns (fitting_keys, skipped) where each skipped item is
+    {"spec_key", "label", "issues"}. Order of `spec_keys` is preserved.
+    """
+    issues_by_key: Dict[str, List[str]] = {key: [] for key in spec_keys}
+    for key in spec_keys:
+        spec = PLATFORM_SPECS_REGISTRY[key]
+        if len(assets) > spec.max_media_items:
+            issues_by_key[key].append(
+                f"{spec.label} takes at most {spec.max_media_items} file(s); you selected {len(assets)}."
+            )
+
+    for asset in assets:
+        meta = _asset_metadata(asset)
+        prefix = f"{asset.original_filename}: " if len(assets) > 1 else ""
+        for key, result in evaluate_placements(meta, spec_keys).items():
+            issues_by_key[key].extend(f"{prefix}{issue}" for issue in result["issues"])
+
+    fitting = [key for key in spec_keys if not issues_by_key[key]]
+    skipped = [
+        {"spec_key": key, "label": PLATFORM_SPECS_REGISTRY[key].label, "issues": issues_by_key[key]}
+        for key in spec_keys
+        if issues_by_key[key]
+    ]
+    return fitting, skipped
+
+
 # --------------------------------------------------------------------------- #
 # Automatic image optimization (JPEG conversion, proportional resize, compression)
 # --------------------------------------------------------------------------- #

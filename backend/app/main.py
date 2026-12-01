@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import (
+    competitors,
     ingest,
     oauth,
     pipeline,
@@ -84,6 +85,7 @@ app.include_router(strategy.router)
 app.include_router(pipeline.router)
 app.include_router(oauth.router)
 app.include_router(publish.router)
+app.include_router(competitors.router)
 
 
 @app.get("/health", tags=["Health"])

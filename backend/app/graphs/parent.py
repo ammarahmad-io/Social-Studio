@@ -16,7 +16,7 @@ import logging
 import math
 import time
 import uuid
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.config import get_stream_writer
@@ -38,6 +38,7 @@ from app.services.playbook_cache import (
     normalize_niche_bucket,
     upsert_cached_playbook,
 )
+from app.services.competitor_insights import build_run_insights, load_run_channels
 from app.services.search_provider import get_active_search_config
 from app.services.storage import get_active_storage_config, get_readable_source
 from app.specs.outputs import normalize_to_editor_fields
@@ -315,6 +316,43 @@ def route_after_ingestion(
 # --------------------------------------------------------------------------- #
 # Node 2: Stage 3A Platform SEO & Packaging Playbook (7-Day Neon Cache)
 # --------------------------------------------------------------------------- #
+def _competitor_channel_insights(
+    db: Any, state: MasterPipelineState, content_brief: Dict[str, Any]
+) -> Tuple[List[Dict[str, Any]], str]:
+    """Insights from saved competitor channels for this run (24h-cached per channel).
+
+    Kept out of the shared 7-day playbook cache: they're specific to this creator.
+    Any failure here is logged and skipped; it must never break the pipeline.
+    """
+    try:
+        channels = load_run_channels(db, state.get("competitor_channel_ids"))
+        if not channels:
+            return [], ""
+        _emit("researching", "running", f"Studying {len(channels)} saved competitor channel(s)...")
+        keywords = [
+            *[str(k) for k in (content_brief.get("candidate_keywords") or [])],
+            str(content_brief.get("niche_category") or ""),
+            str(content_brief.get("core_thesis") or ""),
+        ]
+        run = build_run_insights(channels, [k for k in keywords if k], settings.YOUTUBE_API_KEY)
+        db.commit()  # persist any refreshed (stale) channel analyses
+        used = run.get("channels") or []
+        note = (
+            f" Learned from {len(used)} competitor channel(s) "
+            f"({run.get('cached', 0)} cached, {run.get('refreshed', 0)} refreshed)."
+            if used
+            else ""
+        )
+        return used, note
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Skipping saved competitor channels: %s", exc)
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        return [], ""
+
+
 def research_node(state: MasterPipelineState) -> Dict[str, Any]:
     _emit("researching", "running", "Checking 7-day SEO & Packaging Playbook cache...")
     post_uuid = uuid.UUID(state["post_id"])
@@ -343,6 +381,9 @@ def research_node(state: MasterPipelineState) -> Dict[str, Any]:
             if cached is not None:
                 playbook_data = dict(cached.playbook_data or {})
                 planned_queries_dict = dict(cached.planned_queries or {})
+                channel_insights, channel_note = _competitor_channel_insights(db, state, content_brief)
+                if channel_insights:
+                    playbook_data["competitor_channels"] = channel_insights
                 if post is not None:
                     post.research_context = playbook_data
                     db.commit()
@@ -366,7 +407,7 @@ def research_node(state: MasterPipelineState) -> Dict[str, Any]:
                 _emit(
                     "researching",
                     "completed",
-                    f"7-day Playbook Cache hit [{niche_bucket}] (0 credits, source: {cached.search_provider_used}).",
+                    f"7-day Playbook Cache hit [{niche_bucket}] (0 credits, source: {cached.search_provider_used}).{channel_note}",
                     {
                         "cache_hit": True,
                         "niche_bucket": niche_bucket,
@@ -418,6 +459,11 @@ def research_node(state: MasterPipelineState) -> Dict[str, Any]:
             )
             cache_expires_at = cached_row.expires_at.isoformat()
 
+        # Added after the shared cache write so creator-specific channels never leak into it.
+        channel_insights, channel_note = _competitor_channel_insights(db, state, content_brief)
+        if channel_insights:
+            research_context = {**research_context, "competitor_channels": channel_insights}
+
         if post is not None:
             post.research_context = research_context
             db.commit()
@@ -449,7 +495,7 @@ def research_node(state: MasterPipelineState) -> Dict[str, Any]:
         _emit(
             "researching",
             "completed",
-            f"SEO Playbook ready via {provider_used} ({research_tel['sources_found']} sources).{refs_note}",
+            f"SEO Playbook ready via {provider_used} ({research_tel['sources_found']} sources).{refs_note}{channel_note}",
             {
                 "cache_hit": False,
                 "provider": provider_used,

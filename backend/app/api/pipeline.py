@@ -41,6 +41,8 @@ class PipelineStartRequest(BaseModel):
     language: Literal["auto", "english", "hinglish"] = "auto"
     user_instructions: Optional[str] = None
     competitor_refs: List[str] = Field(default_factory=list)
+    # Saved competitor channels to learn from (None = all enabled, [] = none).
+    competitor_channel_ids: Optional[List[str]] = None
     force_refresh_playbook: bool = False
     skip_ingestion: bool = False
 
@@ -314,6 +316,7 @@ def start_pipeline(
         "language": payload.language,
         "user_instructions": instructions,
         "competitor_refs": clean_refs,
+        "competitor_channel_ids": payload.competitor_channel_ids,
         "force_refresh_playbook": bool(payload.force_refresh_playbook),
         "skip_ingestion": bool(payload.skip_ingestion),
         "pipeline_halted": False,

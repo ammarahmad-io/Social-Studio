@@ -18,6 +18,7 @@ from langgraph.graph import END, START, StateGraph
 
 from app.config import settings
 from app.services.llm import invoke_structured_with_telemetry
+from app.services.competitor_insights import playbook_lines
 from app.specs.outputs import (
     SCORE_RUBRIC_MAX,
     CriticVerdict,
@@ -236,6 +237,8 @@ def _extract_packaging_playbook(research_context: Optional[Dict[str, Any]]) -> D
         "competitor_structural_takeaways": list(
             rc.get("competitor_structural_takeaways") or rc.get("competitor_takeaways") or []
         ),
+        # Patterns from the creator's saved competitor channels (real view data), attributed per channel.
+        "competitor_channel_patterns": playbook_lines({"channels": rc.get("competitor_channels") or []}),
     }
 
 
@@ -253,7 +256,8 @@ Target Placement Rules (STRICT HARD LIMITS from registry.py):
 
 STRICT CONTENT vs. PACKAGING BOUNDARY (NON-NEGOTIABLE):
 - WHAT YOU SAY (Facts, claims, product names, features, numbers, stories): Must come 100% from `ContentBrief` and `user_instructions`. NEVER invent or import external facts, benchmarks, prices, or features that are not in the media or user instructions.
-- HOW YOU PACKAGE IT (Title structure, first-line hook layout, description formatting, hashtag count/style, CTA format): Follow the Stage 3A SEO & Packaging Playbook (`ResearchContext` fields: `title_formulas`, `description_structure`, `hashtag_and_tag_strategy`, `hook_and_cta_patterns`, `competitor_structural_takeaways`) and strictly avoid everything listed in `things_to_avoid`.
+- HOW YOU PACKAGE IT (Title structure, first-line hook layout, description formatting, hashtag count/style, CTA format): Follow the Stage 3A SEO & Packaging Playbook (`ResearchContext` fields: `title_formulas`, `description_structure`, `hashtag_and_tag_strategy`, `hook_and_cta_patterns`, `competitor_structural_takeaways`, `competitor_channel_patterns`) and strictly avoid everything listed in `things_to_avoid`.
+- `competitor_channel_patterns` come from the creator's saved competitor channels and are backed by real view data: prefer them when they fit this post. Their example titles show STRUCTURE only: never copy their words, topics, claims or numbers.
 
 Packaging & Copywriting Rules:
 - Focus 100% on post-upload copy, titles, descriptions, hooks, discoverability, and CTA packaging.

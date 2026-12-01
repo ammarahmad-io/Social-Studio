@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { API_BASE, apiFetch } from '../lib/api';
 import { failRunningSteps } from '../lib/pipelineErrors';
 import { getCompatiblePlacements } from '../lib/pipelineReadiness';
+import { runCompetitorIds, useCompetitorsStore } from '../store/useCompetitorsStore';
 import { useStudioStore } from '../store/useStudioStore';
 import type {
   ContentBrief,
@@ -54,6 +55,11 @@ export function usePipelineRun() {
     } = store;
 
     const confirmedAssets = uploadedAssets.filter((a) => a.upload_status === 'confirmed');
+    const competitorsState = useCompetitorsStore.getState();
+    // Saved channels the creator kept ticked in the composer (empty list = learn from none).
+    const competitorChannelIds = competitorsState.loaded
+      ? runCompetitorIds(competitorsState.competitors, competitorsState.excludedForRun, competitorsState.max_per_run)
+      : null;
     const compatiblePlacements = getCompatiblePlacements(selectedPlacements, specs, postType);
 
     if (confirmedAssets.length === 0) {
@@ -96,6 +102,7 @@ export function usePipelineRun() {
           language,
           user_instructions: caption.trim() || null,
           competitor_refs: competitorRefs,
+          competitor_channel_ids: competitorChannelIds,
           force_refresh_playbook: forceRefreshPlaybook,
           skip_ingestion: false,
         }),

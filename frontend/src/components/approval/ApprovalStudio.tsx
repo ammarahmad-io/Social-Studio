@@ -23,6 +23,7 @@ import { Skeleton } from '../ui/Skeleton';
 import { ContextInspectorDrawer } from './ContextInspectorDrawer';
 import { MetadataEditorPane } from './MetadataEditorPane';
 import { PlatformPreviewPane } from './PlatformPreviewPane';
+import { CompetitorChannelsCard } from './CompetitorChannelsCard';
 import { CompetitorLinksCard } from './CompetitorLinksCard';
 import { QuickStatsCard } from './QuickStatsCard';
 
@@ -444,6 +445,7 @@ export function ApprovalStudio({ onNotify }: ApprovalStudioProps) {
             checks={latestResearchContext?.reference_checks ?? []}
             takeawayCount={latestResearchContext?.competitor_structural_takeaways?.length ?? 0}
           />
+          <CompetitorChannelsCard channels={latestResearchContext?.competitor_channels ?? []} />
           <NextStepCard
             approved={pipelineStatus === 'approved'}
             platformCount={placementKeys.length}

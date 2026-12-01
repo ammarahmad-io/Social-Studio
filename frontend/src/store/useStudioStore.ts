@@ -33,7 +33,15 @@ import type {
 } from '../types/media';
 
 export type ContentLanguage = 'auto' | 'english' | 'hinglish';
-export type WorkspaceView = 'composer' | 'approval' | 'publish' | 'jobs' | 'accounts' | 'storage' | 'search';
+export type WorkspaceView =
+  | 'composer'
+  | 'approval'
+  | 'publish'
+  | 'jobs'
+  | 'accounts'
+  | 'competitors'
+  | 'storage'
+  | 'search';
 export type PlatformDraft = EditableTargetDraft;
 
 const VALID_POST_TYPES: PostType[] = ['long_video', 'short_video', 'image_carousel'];

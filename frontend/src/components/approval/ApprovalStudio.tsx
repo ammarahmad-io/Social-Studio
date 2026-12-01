@@ -5,7 +5,9 @@ import {
   Send,
   CheckCircle2,
   Copy,
+  EyeOff,
   FileSearch,
+  Undo2,
   LoaderCircle,
   PenSquare,
   RotateCw,
@@ -123,6 +125,7 @@ export function ApprovalStudio({ onNotify }: ApprovalStudioProps) {
     resumePipeline,
     setWorkspaceView,
     startNewPost,
+    activePostId,
   } = useStudioStore();
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -130,6 +133,8 @@ export function ApprovalStudio({ onNotify }: ApprovalStudioProps) {
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
   const [feedbackInput, setFeedbackInput] = useState('');
   const [pendingAction, setPendingAction] = useState<'approve' | 'regenerate' | null>(null);
+  // Platforms the creator chose to leave out of this post (scoped to the job, so it resets per job).
+  const [skipState, setSkipState] = useState<{ postId: string | null; keys: string[] }>({ postId: null, keys: [] });
 
   // Restored media (after reload/restart) wins over freshly uploaded assets.
   const mediaAssets: PipelineMediaAsset[] = useMemo(() => {
@@ -176,8 +181,22 @@ export function ApprovalStudio({ onNotify }: ApprovalStudioProps) {
   }, [placementKeys, platformDrafts, specs, videoDurationSec]);
 
   const activeValidation = (activeKey && validationsByKey[activeKey]) || { ok: true, errors: [], warnings: [] };
-  const invalidKeys = placementKeys.filter((k) => !(validationsByKey[k]?.ok ?? true));
+  const awaitingApproval = pipelineStatus === 'awaiting_approval';
+  const skippedKeys =
+    awaitingApproval && skipState.postId === activePostId
+      ? skipState.keys.filter((k) => placementKeys.includes(k))
+      : [];
+  const includedKeys = placementKeys.filter((k) => !skippedKeys.includes(k));
+  const invalidKeys = includedKeys.filter((k) => !(validationsByKey[k]?.ok ?? true));
   const allPlacementsValid = invalidKeys.length === 0;
+  // Skipping must always leave at least one platform to approve.
+  const canSkip = (keys: string[]) =>
+    awaitingApproval && keys.length > 0 && includedKeys.filter((k) => !keys.includes(k)).length > 0;
+  const skipPlatforms = (keys: string[]) =>
+    setSkipState({ postId: activePostId, keys: Array.from(new Set([...skippedKeys, ...keys])) });
+  const includePlatform = (key: string) =>
+    setSkipState({ postId: activePostId, keys: skippedKeys.filter((k) => k !== key) });
+  const activeSkipped = skippedKeys.includes(activeKey);
   const hasTargets = Object.keys(pipelineTargets).length > 0;
 
   const handleSeekToSeconds = (seconds: number) => {
@@ -214,7 +233,7 @@ export function ApprovalStudio({ onNotify }: ApprovalStudioProps) {
 
   const handleApprove = async () => {
     setPendingAction('approve');
-    const ok = await resumePipeline('approve');
+    const ok = await resumePipeline('approve', undefined, skippedKeys);
     setPendingAction(null);
     if (ok) {
       onNotify('Approved and saved to Recent Jobs. Now choose who can see it and publish.');
@@ -302,42 +321,84 @@ export function ApprovalStudio({ onNotify }: ApprovalStudioProps) {
       )}
 
       {/* Platform tabs */}
-      <div className="card flex gap-1.5 overflow-x-auto p-1.5" role="tablist" aria-label="Platforms">
-        {placementKeys.map((key) => {
-          const spec = specs[key];
-          const target = pipelineTargets[key];
-          const val = validationsByKey[key];
-          const isActive = key === activeKey;
-          const dot = !val?.ok ? 'bg-rose-500' : val.warnings.length > 0 ? 'bg-amber-400' : 'bg-emerald-500';
-          return (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => setActivePlacementTab(key)}
-              className={`flex shrink-0 items-center gap-2 rounded-2xl py-1.5 pl-1.5 pr-3 text-xs font-semibold transition ${
-                isActive
-                  ? 'bg-slate-900 text-white shadow-[0_8px_20px_-10px_rgba(22,19,43,0.8)]'
-                  : 'text-ink hover:bg-indigo-50'
-              }`}
-            >
-              <PlatformIcon platform={platformFromKey(key, spec)} size="sm" />
-              <span className="whitespace-nowrap">{placementDisplayName(key, spec)}</span>
-              {target && (
-                <span
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                    isActive ? 'bg-white/15 text-white' : 'bg-indigo-50 text-indigo-600'
-                  }`}
-                >
-                  {target.seo_score}
+      <div className="card flex flex-wrap items-center gap-1.5 p-1.5 sm:flex-nowrap">
+        <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto" role="tablist" aria-label="Platforms">
+          {placementKeys.map((key) => {
+            const spec = specs[key];
+            const target = pipelineTargets[key];
+            const val = validationsByKey[key];
+            const isActive = key === activeKey;
+            const isSkipped = skippedKeys.includes(key);
+            const dot = isSkipped
+              ? 'bg-slate-300'
+              : !val?.ok
+                ? 'bg-rose-500'
+                : val.warnings.length > 0
+                  ? 'bg-amber-400'
+                  : 'bg-emerald-500';
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setActivePlacementTab(key)}
+                className={`flex shrink-0 items-center gap-2 rounded-2xl py-1.5 pl-1.5 pr-3 text-xs font-semibold transition ${
+                  isActive
+                    ? 'bg-slate-900 text-white shadow-[0_8px_20px_-10px_rgba(22,19,43,0.8)]'
+                    : 'text-ink hover:bg-indigo-50'
+                } ${isSkipped ? 'opacity-55' : ''}`}
+              >
+                <PlatformIcon platform={platformFromKey(key, spec)} size="sm" />
+                <span className={`whitespace-nowrap ${isSkipped ? 'line-through' : ''}`}>
+                  {placementDisplayName(key, spec)}
                 </span>
-              )}
-              <span className={`h-1.5 w-1.5 rounded-full ${dot}`} title={val?.ok ? 'Within limits' : 'Over a platform limit'} />
-            </button>
-          );
-        })}
+                {isSkipped ? (
+                  <span className="rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                    Skipped
+                  </span>
+                ) : (
+                  target && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                        isActive ? 'bg-white/15 text-white' : 'bg-indigo-50 text-indigo-600'
+                      }`}
+                    >
+                      {target.seo_score}
+                    </span>
+                  )
+                )}
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${dot}`}
+                  title={isSkipped ? 'Skipped' : val?.ok ? 'Within limits' : 'Over a platform limit'}
+                />
+              </button>
+            );
+          })}
+        </div>
+        {awaitingApproval && activeKey && (activeSkipped || canSkip([activeKey])) && (
+          <button
+            type="button"
+            onClick={() => (activeSkipped ? includePlatform(activeKey) : skipPlatforms([activeKey]))}
+            className="btn-ghost shrink-0 px-3 py-1.5 text-xs"
+            title={
+              activeSkipped
+                ? 'Post to this platform again'
+                : "Leave this platform out of the post. It won't be approved or published."
+            }
+          >
+            {activeSkipped ? <Undo2 size={14} /> : <EyeOff size={14} />}
+            {activeSkipped ? 'Include this platform' : 'Skip this platform'}
+          </button>
+        )}
       </div>
+
+      {activeSkipped && (
+        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600" role="status">
+          <b>{placementDisplayName(activeKey, activeSpec)}</b> is skipped. It won't be approved or published with this
+          post.
+        </div>
+      )}
 
       {pipelineError && (
         <div className="rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700" role="alert">
@@ -422,8 +483,24 @@ export function ApprovalStudio({ onNotify }: ApprovalStudioProps) {
             </div>
             <div className="flex items-center justify-between gap-3 md:justify-end">
               {!allPlacementsValid && (
-                <span className="text-xs font-medium text-rose-600">
-                  Fix limits on {invalidKeys.length} platform{invalidKeys.length > 1 ? 's' : ''} to approve
+                <span className="flex items-center gap-2 text-xs font-medium text-rose-600">
+                  {invalidKeys.length === 1
+                    ? `${placementDisplayName(invalidKeys[0], specs[invalidKeys[0]])} is over a platform limit`
+                    : `${invalidKeys.length} platforms are over a limit`}
+                  {canSkip(invalidKeys) && (
+                    <button
+                      type="button"
+                      onClick={() => skipPlatforms(invalidKeys)}
+                      aria-label={
+                        invalidKeys.length === 1
+                          ? `Skip ${placementDisplayName(invalidKeys[0], specs[invalidKeys[0]])}`
+                          : `Skip ${invalidKeys.length} platforms`
+                      }
+                      className="rounded-full border border-rose-200 bg-white px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-50"
+                    >
+                      {invalidKeys.length === 1 ? 'Skip it' : 'Skip them'}
+                    </button>
+                  )}
                 </span>
               )}
               <button
@@ -431,14 +508,20 @@ export function ApprovalStudio({ onNotify }: ApprovalStudioProps) {
                 onClick={() => void handleApprove()}
                 disabled={isResuming || !allPlacementsValid}
                 className="btn-primary shrink-0"
-                title={allPlacementsValid ? 'Save the final copy and unlock publishing' : 'Fix platform limit errors first'}
+                title={
+                  allPlacementsValid
+                    ? 'Save the final copy and unlock publishing'
+                    : 'Fix or skip the platforms that are over a limit first'
+                }
               >
                 {pendingAction === 'approve' ? (
                   <LoaderCircle size={16} className="animate-spin" />
                 ) : (
                   <CheckCircle2 size={16} />
                 )}
-                Approve all
+                {skippedKeys.length > 0
+                  ? `Approve ${includedKeys.length} platform${includedKeys.length > 1 ? 's' : ''}`
+                  : 'Approve all'}
               </button>
             </div>
           </div>

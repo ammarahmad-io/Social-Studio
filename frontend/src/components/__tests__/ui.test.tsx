@@ -129,7 +129,7 @@ describe('ApprovalStudio', () => {
     const approve = screen.getByRole('button', { name: /approve all/i });
     expect(approve.hasAttribute('disabled')).toBe(false);
     fireEvent.click(approve);
-    await vi.waitFor(() => expect(resumePipeline).toHaveBeenCalledWith('approve'));
+    await vi.waitFor(() => expect(resumePipeline).toHaveBeenCalledWith('approve', undefined, []));
     await vi.waitFor(() => expect(onNotify).toHaveBeenCalled());
   });
 });

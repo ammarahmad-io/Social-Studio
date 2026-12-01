@@ -118,6 +118,19 @@ export function targetToDraft(target: SEOTargetResult): EditableTargetDraft {
   };
 }
 
+function skippedTargetKeys(targets: Record<string, SEOTargetResult> | undefined | null): string[] {
+  return Object.entries(targets || {})
+    .filter(([, t]) => t.publish_status === 'skipped')
+    .map(([key]) => key);
+}
+
+/** Drop platforms the creator skipped at approval; they are no longer part of the post. */
+function withoutSkipped(
+  targets: Record<string, SEOTargetResult> | undefined | null,
+): Record<string, SEOTargetResult> {
+  return Object.fromEntries(Object.entries(targets || {}).filter(([, t]) => t.publish_status !== 'skipped'));
+}
+
 function targetsToDrafts(
   targets: Record<string, SEOTargetResult> | undefined | null,
 ): Record<string, EditableTargetDraft> {
@@ -218,7 +231,8 @@ interface StudioState {
   restorePipelinePost: (postId: string) => Promise<boolean>;
   /** Permanently delete a job (media files, copy, checkpoint). Returns an error message or null. */
   deletePost: (postId: string) => Promise<string | null>;
-  resumePipeline: (action: 'approve' | 'regenerate', feedback?: string) => Promise<boolean>;
+  /** `skippedKeys` (approve only): platforms to leave out of this post. */
+  resumePipeline: (action: 'approve' | 'regenerate', feedback?: string, skippedKeys?: string[]) => Promise<boolean>;
 
   // Uploads
   uploading: boolean;
@@ -504,6 +518,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set({ pipelineError: null, restoringPostId: postId });
     try {
       const data = await apiFetch<PipelineStateResponse>(`/api/pipeline/${postId}/state`);
+      // Platforms skipped at approval are no longer part of this post.
+      const skippedKeys = skippedTargetKeys(data.targets);
+      data.targets = withoutSkipped(data.targets);
+      data.selected_placements = (data.selected_placements || []).filter((k) => !skippedKeys.includes(k));
       const nextPostType = VALID_POST_TYPES.includes(data.post_type as PostType)
         ? (data.post_type as PostType)
         : get().postType;
@@ -641,7 +659,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     return null;
   },
 
-  resumePipeline: async (action, feedback) => {
+  resumePipeline: async (action, feedback, skippedKeys = []) => {
     const { activePostId, selectedPlacements, platformDrafts, pipelineTargets } = get();
     if (!activePostId) return false;
 
@@ -664,7 +682,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           new Set([...Object.keys(pipelineTargets), ...selectedPlacements]),
         );
         for (const key of keys) {
-          if (platformDrafts[key]) {
+          if (platformDrafts[key] && !skippedKeys.includes(key)) {
             editedTargets[key] = platformDrafts[key];
           }
         }
@@ -677,11 +695,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           body: JSON.stringify({
             action,
             edited_targets: action === 'approve' ? editedTargets : undefined,
+            skipped_targets: action === 'approve' && skippedKeys.length > 0 ? skippedKeys : undefined,
             feedback: action === 'regenerate' ? (feedback || '').trim() : undefined,
           }),
         },
       );
 
+      if (data.targets) data.targets = withoutSkipped(data.targets);
       const drafts = targetsToDrafts(data.targets);
       const nextStatus: PipelineStatus = data.is_interrupted
         ? 'awaiting_approval'
@@ -695,6 +715,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         regenerationCount: data.regeneration_count || 0,
         pipelineTargets: data.targets || state.pipelineTargets,
         platformDrafts: { ...state.platformDrafts, ...drafts },
+        selectedPlacements: state.selectedPlacements.filter((k) => !skippedKeys.includes(k)),
         pipelineSteps: {
           ...state.pipelineSteps,
           generating_seo: {

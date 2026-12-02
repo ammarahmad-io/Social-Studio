@@ -252,20 +252,9 @@ def _extract_chapters(
         ts, title = match.group(1).strip(), match.group(2).strip()
         if ts and title:
             parsed.append({"timestamp": ts, "title": title})
-    if parsed:
-        return parsed
-
-    # Fallback to ContentBrief chapters when available
-    if isinstance(content_brief, dict) and isinstance(content_brief.get("chapters"), list):
-        return [
-            {
-                "timestamp": str(ch.get("timestamp", "")).strip(),
-                "title": str(ch.get("title", "")).strip(),
-            }
-            for ch in content_brief["chapters"]
-            if isinstance(ch, dict) and ch.get("timestamp")
-        ]
-    return []
+    # No fallback to the video analysis' rough chapter beats: if the writer left chapters out
+    # (e.g. they'd break YouTube's 3+ chapters / 10s rule), the editor must not invent them.
+    return parsed
 
 
 def normalize_to_editor_fields(

@@ -4,6 +4,7 @@ from typing import Any, Dict, List
 
 import pytest
 
+from app.config import settings
 from app.graphs.strategy import run_seo_strategy_for_placement
 from app.specs.outputs import CriticVerdict, ScoreBreakdown, YouTubeShortsSEOOutput
 
@@ -46,6 +47,7 @@ def _run(monkeypatch: pytest.MonkeyPatch, grades: List[Any]) -> Dict[str, Any]:
         return (item if isinstance(item, CriticVerdict) else _verdict(item)), _TEL
 
     monkeypatch.setattr("app.graphs.strategy.invoke_structured_with_telemetry", _mock)
+    monkeypatch.setattr(settings, "SEO_MAX_REVISIONS", 2)  # these cases are written for 3 drafts
     out = run_seo_strategy_for_placement(post_id="p", spec_key="youtube_shorts", content_brief={"core_thesis": "x"}, language="english")
     out["_calls"] = calls
     return out

@@ -30,8 +30,9 @@ from app.specs.registry import PLATFORM_SPECS_REGISTRY, PlatformPlacementSpec
 
 logger = logging.getLogger(__name__)
 
-MAX_REVISIONS = 2
 _TIMESTAMP_LINE_RE = re.compile(r"(?m)^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\b")
+_TITLE_WORD_RE = re.compile(r"\btitles?\b")
+_KEEP_TITLE_RE = re.compile(r"\b(keep|same|don'?t change|do not change|leave)\b[^.]{0,25}\btitle")
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _PLACEHOLDER_RE = re.compile(r"\[(?:link|url|insert[^\]]*|your [^\]]*)\]", re.IGNORECASE)
 CREATOR_DIRECTION_SCORE_CAP = 75  # below the 80 pass mark, so ignoring the creator triggers a rewrite
@@ -64,6 +65,8 @@ class SEOStrategyState(TypedDict, total=False):
     follows_creator_direction: Optional[bool]
     passed: bool
     best_attempt: Optional[Dict[str, Any]]  # best draft of the rewrite loop (returned at the end)
+    previous_version: Optional[Dict[str, Any]]  # Regenerate: the draft the creator gave feedback on
+    regeneration_feedback: Optional[str]
     editor_fields: Dict[str, Any]
     llm_telemetry: Dict[str, Any]
     timings_ms: Dict[str, int]
@@ -90,6 +93,8 @@ def run_deterministic_checks(
     draft: Dict[str, Any],
     content_brief: Optional[Dict[str, Any]] = None,
     user_instructions: Optional[str] = None,
+    previous_version: Optional[Dict[str, Any]] = None,
+    regeneration_feedback: Optional[str] = None,
 ) -> List[str]:
     """Validate hard platform limits deterministically in pure Python before LLM scoring."""
     spec: Optional[PlatformPlacementSpec] = PLATFORM_SPECS_REGISTRY.get(spec_key)
@@ -224,6 +229,18 @@ def run_deterministic_checks(
     ):
         violations.append(f'Use the exact title the creator asked for: "{requested_title}".')
 
+    # 8. Regenerate: the creator asked for a new title but got the same one back.
+    previous_title = str((previous_version or {}).get("title") or "").strip()
+    feedback = (regeneration_feedback or "").lower()
+    if (
+        previous_title
+        and _TITLE_WORD_RE.search(feedback)
+        and not _KEEP_TITLE_RE.search(feedback)
+        and not requested_title
+        and normalize_title(title) == normalize_title(previous_title)
+    ):
+        violations.append(f'The creator asked for a new title; it must differ from "{previous_title}".')
+
     return violations
 
 
@@ -287,6 +304,7 @@ Packaging & Copywriting Rules:
 - Write like a real human creator; NEVER copy internal `ContentBrief` metadata labels (such as `target_audience`, `niche_category`, or `tone`) verbatim into the title, description, or caption (e.g., never write "This breakdown is for AI tool users, developers, and tech-savvy pros...").
 - Match hashtag intent strictly to the actual format of the media (e.g., only use `#AITutorial`, `#Tutorial`, or `#HowTo` when the media actually walks through a step-by-step tutorial, never on a short feature announcement or hot take).
 - Honor the creator's `user_instructions` (promo codes, links, tone, mentions) if provided.
+- Put hashtags in the `hashtags` field only: they are appended to the end of the description/caption automatically when posting, so don't repeat them inside the text.
 - Match the requested language (`english`, `hinglish` natural Roman Hindi-English mix, or `auto` matching the brief).
 - NEVER invent URLs, video titles, playlists, "next video" links, or placeholders like [link]. Only use links that appear in `user_instructions`. If there are none, write no links at all (point to the pinned comment or channel instead).
 - For `youtube_long`, include chronological `00:00` chapters inside the description ONLY when `ContentBrief` has chapters AND you can give at least 3 chapters that are each at least 10 seconds long (YouTube ignores chapters otherwise). Merge very short chapters; for short videos with too few real sections, omit chapters entirely.
@@ -317,6 +335,8 @@ SCORING ANCHORS (use them so the same draft always gets the same points):
 Score each category independently against these anchors; do not round up for overall impression.
 
 Fill `score_breakdown` with the points you gave each category (`hook_and_title` 0-30, `discoverability` 0-25, `formatting` 0-25, `factual_accuracy` 0-20) plus one short, plain-English sentence per category (`*_note`) saying why. `seo_score` MUST equal the sum of the four category points.
+
+JUDGE THE COPY AS PUBLISHED: hashtags in the `hashtags` field are appended to the end of the description/caption automatically when posting (see `description_as_published` / `caption_as_published`). Never deduct points or ask to "add hashtags to the description" for that reason.
 
 CREATOR DIRECTION (only when Creator Instructions are given):
 - Set `follows_creator_direction`: True if the draft centers on the creator's stated focus/angle/audience and uses any exact title they requested; False if it ignores or dilutes it (then explain in `creator_direction_feedback`). Leave it null when there are no instructions.
@@ -355,6 +375,16 @@ def strategist_node(state: SEOStrategyState) -> Dict[str, Any]:
             f"Critic Feedback to Address:\n{json.dumps(prior_feedback, ensure_ascii=False)}\n"
             "Fix EVERY hard limit violation and address the critic feedback strictly."
         )
+
+    previous = state.get("previous_version")
+    if previous:
+        revision_section = (
+            "\n\n--- PREVIOUS VERSION (the creator asked for changes to this) ---\n"
+            f"{json.dumps(previous, ensure_ascii=False, indent=2)}\n"
+            f"Creator's feedback: {state.get('regeneration_feedback') or '(see Creator Direction)'}\n"
+            "Apply their feedback to this version. If they asked for a new or different title, write a clearly "
+            "different title, not a reworded copy of the old one."
+        ) + revision_section
 
     playbook = _extract_packaging_playbook(state.get("research_context"))
     notes = (state.get("user_instructions") or "").strip()
@@ -419,6 +449,8 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
         draft_dict,
         content_brief=state.get("content_brief"),
         user_instructions=state.get("user_instructions"),
+        previous_version=state.get("previous_version"),
+        regeneration_feedback=state.get("regeneration_feedback"),
     )
 
     # 2. LLM Rubric Scoring
@@ -429,7 +461,8 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
         f"Language: {state.get('language', 'auto')}\n"
         f"Creator Instructions: {state.get('user_instructions') or 'None'}\n"
         f"Deterministic Hard-Limit Violations ({len(violations)}): {json.dumps(violations, ensure_ascii=False)}\n\n"
-        f"Draft SEO Package:\n{json.dumps(draft_dict, ensure_ascii=False, indent=2)}\n\n"
+        f"{_previous_version_note(state)}"
+        f"Draft SEO Package:\n{json.dumps(_as_published(draft_dict), ensure_ascii=False, indent=2)}\n\n"
         f"ContentBrief Facts (Ground Truth — check for unsupported claims):\n"
         f"- video_length: {_format_duration(brief.get('duration_sec')) or 'unknown'} "
         f"(a verified fact: mentioning this runtime, e.g. '2-minute', is NOT an unsupported claim)\n"
@@ -507,6 +540,35 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
         best = candidate
 
     return {**result, "best_attempt": best, "llm_telemetry": merged_tel, "timings_ms": timings}
+
+
+def _as_published(draft: Dict[str, Any]) -> Dict[str, Any]:
+    """The draft plus its text as it will be posted: hashtags from the `hashtags` field are
+    appended to the description/caption automatically (same as the publisher), so the critic
+    must not penalise them for being "missing" from the description."""
+    body_key = "description" if "description" in draft else "caption"
+    body = str(draft.get(body_key) or "").strip()
+    missing = []
+    for tag in draft.get("hashtags") or []:
+        tok = str(tag).strip().replace(" ", "")
+        if tok:
+            tok = tok if tok.startswith("#") else f"#{tok}"
+            if tok.lower() not in body.lower():
+                missing.append(tok)
+    published = f"{body}\n\n{' '.join(missing)}" if body and missing else (body or " ".join(missing))
+    return {**draft, f"{body_key}_as_published": published}
+
+
+def _previous_version_note(state: SEOStrategyState) -> str:
+    previous = state.get("previous_version")
+    if not previous:
+        return ""
+    return (
+        "PREVIOUS VERSION the creator gave feedback on (check the new draft actually applies it):\n"
+        f"- title: {previous.get('title') or '(none)'}\n"
+        f"- description start: {str(previous.get('description') or previous.get('caption') or '')[:300]}\n"
+        f"- creator feedback: {state.get('regeneration_feedback') or '(see Creator Instructions)'}\n\n"
+    )
 
 
 def _attempt_rank(attempt: Dict[str, Any]) -> Tuple[int, int, int]:
@@ -621,7 +683,7 @@ def prepare_revision_node(state: SEOStrategyState) -> Dict[str, Any]:
 def route_after_critic(
     state: SEOStrategyState,
 ) -> Literal["prepare_revision_node", "finalize_best_node"]:
-    if not state.get("passed", False) and int(state.get("revision_count", 0)) < MAX_REVISIONS:
+    if not state.get("passed", False) and int(state.get("revision_count", 0)) < settings.SEO_MAX_REVISIONS:
         return "prepare_revision_node"
     return "finalize_best_node"
 
@@ -661,8 +723,14 @@ def run_seo_strategy_for_placement(
     research_context: Optional[Dict[str, Any]] = None,
     user_instructions: Optional[str] = None,
     language: str = "auto",
+    previous_version: Optional[Dict[str, Any]] = None,
+    regeneration_feedback: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Run Strategist + Hybrid Critic Loop for a single platform placement."""
+    """Run Strategist + Hybrid Critic Loop for a single platform placement.
+
+    On Regenerate, `previous_version` is the draft the creator gave `regeneration_feedback` on,
+    so the writer knows what to change and the critic can check it changed.
+    """
     t0 = time.perf_counter()
     initial_state: SEOStrategyState = {
         "post_id": post_id,
@@ -671,6 +739,8 @@ def run_seo_strategy_for_placement(
         "research_context": research_context or {},
         "user_instructions": user_instructions,
         "language": language,
+        "previous_version": previous_version or None,
+        "regeneration_feedback": (regeneration_feedback or "").strip() or None,
         "revision_count": 0,
         "timings_ms": {},
     }

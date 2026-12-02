@@ -70,6 +70,8 @@ class Settings(BaseSettings):
     RESEARCH_MAX_RESULTS_PER_QUERY: int = 5
     RESEARCH_MAX_REFERENCE_URLS: int = 3
     PLAYBOOK_CACHE_TTL_DAYS: int = 7
+    # SEO writer: automatic rewrites when a draft scores below the pass mark (stops at the first pass)
+    SEO_MAX_REVISIONS: int = 4
 
     # Stage 4: LangGraph Checkpointer Security & Observability
     LANGGRAPH_STRICT_MSGPACK: bool = True

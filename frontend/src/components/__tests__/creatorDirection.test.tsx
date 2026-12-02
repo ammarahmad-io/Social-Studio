@@ -43,3 +43,15 @@ describe('Composer notes hint', () => {
     expect(screen.getByText(/Title: "/)).toBeTruthy();
   });
 });
+
+describe('Quick Stats: below the quality bar', () => {
+  it('says clearly when even the best version did not reach 80', () => {
+    render(<QuickStatsCard validation={OK} target={{ ...target(null), seo_score: 74, passed: false }} />);
+    expect(screen.getByText(/below the 80 quality bar/i)).toBeTruthy();
+  });
+
+  it('shows nothing extra when it passed', () => {
+    render(<QuickStatsCard validation={OK} target={target(null)} />);
+    expect(screen.queryByText(/below the 80 quality bar/i)).toBeNull();
+  });
+});

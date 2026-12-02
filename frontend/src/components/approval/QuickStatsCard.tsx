@@ -68,6 +68,13 @@ export function QuickStatsCard({ target, validation }: QuickStatsCardProps) {
         <p className="text-xs text-slate-400">No AI score for this platform yet.</p>
       )}
 
+      {target && !target.passed && (
+        <p className="mt-4 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-[11px] leading-snug text-amber-100">
+          Below the 80 quality bar even after automatic rewrites. This is the best version found. Use{' '}
+          <b>Regenerate</b> with specific feedback below, or edit it yourself.
+        </p>
+      )}
+
       {target && <ScoreBreakdownSection target={target} />}
 
       {(strengths.length > 0 || feedback.length > 0 || violations.length > 0) && (

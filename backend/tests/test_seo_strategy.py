@@ -217,6 +217,7 @@ def test_strategy_graph_self_corrects_intentional_length_violation(
 # 6. Strategy Graph Caps Strictly at 2 Self-Correction Revisions (No Infinite Loop)
 # --------------------------------------------------------------------------- #
 def test_strategy_graph_caps_at_two_revisions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.config.settings.SEO_MAX_REVISIONS", 2)
     strategist_calls = {"count": 0}
 
     def _mock_llm(schema: Any, messages: List[Any], **_kw: Any) -> Any:

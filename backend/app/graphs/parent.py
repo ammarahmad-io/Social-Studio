@@ -525,6 +525,8 @@ def strategy_node(state: MasterPipelineState) -> Dict[str, Any]:
 
     base_instructions = (state.get("user_instructions") or "").strip()
     regen_feedback = (state.get("regeneration_feedback") or "").strip()
+    # The drafts the creator is giving feedback on (from the previous strategy run).
+    previous_targets: Dict[str, Dict[str, Any]] = dict(state.get("generated_targets") or {})
     effective_instructions = base_instructions
     if regen_feedback:
         effective_instructions = (
@@ -561,6 +563,13 @@ def strategy_node(state: MasterPipelineState) -> Dict[str, Any]:
             research_context=research_context,
             user_instructions=effective_instructions or None,
             language=language,
+            # Regenerate: give the writer/critic the exact version the creator gave feedback on.
+            previous_version=(
+                dict((previous_targets.get(spec_key) or {}).get("generated_metadata") or {}) or None
+                if regen_feedback
+                else None
+            ),
+            regeneration_feedback=regen_feedback or None,
         )
         draft_metadata = dict(res.get("draft_metadata") or {})
         editor_fields = dict(

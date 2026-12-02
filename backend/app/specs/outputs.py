@@ -1,7 +1,8 @@
 """Stage 3 (Workflow 3B): Platform-Specific Pydantic SEO Output Schemas."""
 
+import json
 import re
-from typing import Any, Dict, List, Optional, Type
+from typing import Any, Dict, List, Optional, Type, get_origin
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 _POINTS_TEXT_RE = re.compile(r"^\s*(\d+)\s*(?:/\s*\d+)?\s*(?:[:\-–—.]\s*(.*))?$", re.DOTALL)
@@ -10,7 +11,35 @@ _CHAPTER_LINE_RE = re.compile(
 )
 
 
-class YouTubeLongSEOOutput(BaseModel):
+class AIOutput(BaseModel):
+    """Base for models the AI fills in. Some models send list fields as JSON text
+    ('["a", "b"]') or a single string; accept those instead of failing validation, which
+    would otherwise switch to the slow fallback model."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _lists_from_text(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        for name, field in cls.model_fields.items():
+            value = data.get(name)
+            if not isinstance(value, str) or get_origin(field.annotation) not in (list, List):
+                continue
+            text = value.strip()
+            if text.startswith("["):
+                try:
+                    parsed = json.loads(text)
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, list):
+                    data[name] = parsed
+                    continue
+            data[name] = [text] if text else []
+        return data
+
+
+class YouTubeLongSEOOutput(AIOutput):
     title: str = Field(..., description="High-CTR YouTube video title (<= 100 chars, front-loaded primary keyword)")
     description: str = Field(
         ...,
@@ -32,7 +61,7 @@ class YouTubeLongSEOOutput(BaseModel):
     hook_rationale: str = Field(..., description="Brief explanation of why this title/hook wins clicks")
 
 
-class YouTubeShortsSEOOutput(BaseModel):
+class YouTubeShortsSEOOutput(AIOutput):
     title: str = Field(..., description="Punchy mobile-friendly YouTube Shorts title (<= 100 chars, ideally <= 65 chars)")
     description: str = Field(
         ...,
@@ -50,7 +79,7 @@ class YouTubeShortsSEOOutput(BaseModel):
     hook_rationale: str = Field(..., description="Why this Shorts packaging maximizes swipe-retention & search discovery")
 
 
-class InstagramSEOOutput(BaseModel):
+class InstagramSEOOutput(AIOutput):
     caption: str = Field(
         ...,
         description="Instagram caption (<= 2200 chars) with scroll-stopping first line, readable spacing, and save/share CTA",
@@ -65,7 +94,7 @@ class InstagramSEOOutput(BaseModel):
     hook_rationale: str = Field(..., description="Why this first-line hook and CTA fit Instagram discovery")
 
 
-class TikTokSEOOutput(BaseModel):
+class TikTokSEOOutput(AIOutput):
     caption: str = Field(
         ...,
         description="TikTok caption (<= 2200 UTF-16 runes) with search-friendly opening hook and comment trigger",
@@ -79,7 +108,7 @@ class TikTokSEOOutput(BaseModel):
     hook_rationale: str = Field(..., description="Why this caption boosts TikTok search & comments")
 
 
-class LinkedInSEOOutput(BaseModel):
+class LinkedInSEOOutput(AIOutput):
     caption: str = Field(
         ...,
         description="LinkedIn post body (<= 3000 chars) with a crisp 2-3 line hook before '...see more', structured insights, and discussion CTA",
@@ -96,7 +125,7 @@ class LinkedInSEOOutput(BaseModel):
     hook_rationale: str = Field(..., description="Why this hook wins clicks on '...see more' in the LinkedIn feed")
 
 
-class FacebookSEOOutput(BaseModel):
+class FacebookSEOOutput(AIOutput):
     caption: str = Field(
         ...,
         description="Facebook post/Reel caption with engaging opening line, clear value, and share/comment prompt",
@@ -109,7 +138,7 @@ class FacebookSEOOutput(BaseModel):
     hook_rationale: str = Field(..., description="Why this copy works for Facebook engagement")
 
 
-class XPostSEOOutput(BaseModel):
+class XPostSEOOutput(AIOutput):
     caption: str = Field(
         ...,
         description="Main X (Twitter) post (STRICTLY <= 280 characters total including any inline hashtags)",
@@ -197,7 +226,7 @@ SCORE_RUBRIC_MAX: Dict[str, int] = {
 }
 
 
-class CriticVerdict(BaseModel):
+class CriticVerdict(AIOutput):
     model_config = ConfigDict(json_schema_extra=_require_in_ai_schema("score_breakdown"))
 
     score_breakdown: Optional[ScoreBreakdown] = Field(

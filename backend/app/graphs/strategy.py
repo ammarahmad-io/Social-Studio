@@ -40,6 +40,7 @@ PASS_SCORE = 80
 CRITIC_GRADES = 2  # each draft is graded twice…
 CRITIC_DISAGREEMENT_POINTS = 8  # …and a third time if the two grades differ by more than this
 CRITIC_INCOMPLETE_RETRIES = 2  # re-ask when the AI leaves categories out of its breakdown
+CRITIC_TRANSCRIPT_CHARS = 8000  # transcript shown to the critic as ground truth (~2k tokens)
 YT_MIN_CHAPTERS = 3
 YT_MIN_CHAPTER_SEC = 10
 
@@ -305,6 +306,8 @@ Packaging & Copywriting Rules:
 - Write like a real human creator; NEVER copy internal `ContentBrief` metadata labels (such as `target_audience`, `niche_category`, or `tone`) verbatim into the title, description, or caption (e.g., never write "This breakdown is for AI tool users, developers, and tech-savvy pros...").
 - Match hashtag intent strictly to the actual format of the media (e.g., only use `#AITutorial`, `#Tutorial`, or `#HowTo` when the media actually walks through a step-by-step tutorial, never on a short feature announcement or hot take).
 - Honor the creator's `user_instructions` (promo codes, links, tone, mentions) if provided.
+- Titles: put the hook and main keyword in the first 60 characters (phones cut titles off there) and aim for 70 characters or fewer, unless the creator asked for an exact title.
+- Do not start the description by repeating the title. The first line must add something new (the payoff or a key detail) while including the main keyword.
 - Put hashtags in the `hashtags` field only: they are appended to the end of the description/caption automatically when posting, so don't repeat them inside the text.
 - Match the requested language (`english`, `hinglish` natural Roman Hindi-English mix, or `auto` matching the brief).
 - NEVER invent URLs, video titles, playlists, "next video" links, or placeholders like [link]. Only use links that appear in `user_instructions`. If there are none, write no links at all (point to the pinned comment or channel instead).
@@ -336,6 +339,8 @@ SCORING ANCHORS (use them so the same draft always gets the same points):
 Score each category independently against these anchors; do not round up for overall impression.
 
 Fill `score_breakdown` with the points you gave each category (`hook_and_title` 0-30, `discoverability` 0-25, `formatting` 0-25, `factual_accuracy` 0-20) plus one short, plain-English sentence per category (`*_note`) saying why. `seo_score` MUST equal the sum of the four category points.
+
+GROUND TRUTH: a claim is supported if it appears in the ContentBrief fields OR the transcript / on-screen text. Only penalise claims found in none of them. Use the MEASURED BY CODE numbers for lengths and counts; never estimate them yourself.
 
 JUDGE THE COPY AS PUBLISHED: hashtags in the `hashtags` field are appended to the end of the description/caption automatically when posting (see `description_as_published` / `caption_as_published`). Never deduct points or ask to "add hashtags to the description" for that reason.
 
@@ -464,13 +469,15 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
         f"Deterministic Hard-Limit Violations ({len(violations)}): {json.dumps(violations, ensure_ascii=False)}\n\n"
         f"{_previous_version_note(state)}"
         f"Draft SEO Package:\n{json.dumps(_as_published(draft_dict), ensure_ascii=False, indent=2)}\n\n"
+        f"{_measured_facts(spec, draft_dict)}"
         f"ContentBrief Facts (Ground Truth — check for unsupported claims):\n"
         f"- video_length: {_format_duration(brief.get('duration_sec')) or 'unknown'} "
         f"(a verified fact: mentioning this runtime, e.g. '2-minute', is NOT an unsupported claim)\n"
         f"- core_thesis: {brief.get('core_thesis', '')}\n"
         f"- key_points: {json.dumps(brief.get('key_points', []), ensure_ascii=False)}\n"
         f"- detected_hooks: {json.dumps(brief.get('detected_hooks', []), ensure_ascii=False)}\n"
-        f"- candidate_keywords: {json.dumps(brief.get('candidate_keywords', []), ensure_ascii=False)}\n\n"
+        f"- candidate_keywords: {json.dumps(brief.get('candidate_keywords', []), ensure_ascii=False)}\n"
+        f"{_spoken_ground_truth(brief)}\n"
         f"Stage 3A SEO & Packaging Playbook (check packaging & things_to_avoid adherence):\n"
         f"{json.dumps(playbook, ensure_ascii=False, indent=2)}"
     )
@@ -558,6 +565,39 @@ def _as_published(draft: Dict[str, Any]) -> Dict[str, Any]:
                 missing.append(tok)
     published = f"{body}\n\n{' '.join(missing)}" if body and missing else (body or " ".join(missing))
     return {**draft, f"{body_key}_as_published": published}
+
+
+def _spoken_ground_truth(brief: Dict[str, Any]) -> str:
+    """What the media actually says. The writer sees the full brief including the transcript, so
+    the critic must too, or real details get flagged as "invented" (e.g. 'data contracts')."""
+    lines = []
+    transcript = str(brief.get("transcript_text") or "").strip()
+    ocr = str(brief.get("ocr_text") or "").strip()
+    if transcript:
+        cut = transcript[:CRITIC_TRANSCRIPT_CHARS]
+        more = " […]" if len(transcript) > CRITIC_TRANSCRIPT_CHARS else ""
+        lines.append(f"- transcript (what the video actually says; claims found here are NOT invented): {cut}{more}")
+    if ocr:
+        lines.append(f"- on-screen text: {ocr[:2000]}")
+    return ("\n".join(lines) + "\n") if lines else ""
+
+
+def _measured_facts(spec: PlatformPlacementSpec, draft: Dict[str, Any]) -> str:
+    """Exact numbers computed in code, so the critic doesn't guess lengths (it said 87 for an 81-char title)."""
+    title = str(draft.get("title") or "").strip()
+    body = str(draft.get("description") or draft.get("caption") or "").strip()
+    first_line = body.split("\n")[0].strip() if body else ""
+    facts = []
+    if spec.max_title_length is not None:
+        facts.append(f"- title_length: {len(title)} characters (platform max {spec.max_title_length})")
+        facts.append(f"- fits_mobile_cutoff_60: {'yes' if len(title) <= 60 else 'no'}")
+        facts.append(
+            "- first_description_line_repeats_title: "
+            + ("yes" if title and normalize_title(first_line) == normalize_title(title) else "no")
+        )
+    facts.append(f"- description_length: {len(body)} characters")
+    facts.append(f"- hashtag_count: {len(draft.get('hashtags') or [])} (platform max {spec.max_hashtags})")
+    return "MEASURED BY CODE (exact; use these, never estimate lengths yourself):\n" + "\n".join(facts) + "\n\n"
 
 
 def _previous_version_note(state: SEOStrategyState) -> str:

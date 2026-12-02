@@ -1,6 +1,7 @@
 """Shared Pydantic schemas and LangGraph TypedDict state for Stage 2 Video Ingestion."""
 
 from typing import Any, Dict, List, Literal, Optional, TypedDict
+from app.specs.outputs import AIOutput
 from pydantic import BaseModel, Field
 
 
@@ -11,7 +12,7 @@ class ChapterBeat(BaseModel):
     summary: str = Field(..., description="1-sentence summary of what happens in this beat")
 
 
-class ContentBrief(BaseModel):
+class ContentBrief(AIOutput):
     core_thesis: str = Field(..., description="2-3 sentences explaining what the video is about")
     niche_category: str = Field(..., description="Primary content niche (e.g. Tech Review, Travel Vlog, SaaS)")
     target_audience: str = Field(..., description="Who this video is aimed at")
@@ -50,7 +51,7 @@ class ContentBrief(BaseModel):
     )
 
 
-class VideoGateOutput(BaseModel):
+class VideoGateOutput(AIOutput):
     verdict: Literal["good", "bad_transcript", "no_speech"] = Field(
         ...,
         description="Quality gate verdict: 'good' if understandable, 'bad_transcript' if garbled, 'no_speech' if silent/music-only",
@@ -96,7 +97,7 @@ class VideoIngestionState(TypedDict, total=False):
 # --------------------------------------------------------------------------- #
 # Workflow 2A: Image & Carousel Ingestion Schemas & State
 # --------------------------------------------------------------------------- #
-class SlideAnalysis(BaseModel):
+class SlideAnalysis(AIOutput):
     slide_index: int = Field(..., ge=1, description="1-based slide index in the carousel")
     visual_summary: str = Field(..., description="Concise summary of the visual scene/layout")
     ocr_text: str = Field(default="", description="Exact readable on-screen text in this slide")
@@ -104,11 +105,11 @@ class SlideAnalysis(BaseModel):
     hook_or_takeaway: str = Field(..., description="Main headline, hook, or takeaway of this slide")
 
 
-class BatchSlideOutput(BaseModel):
+class BatchSlideOutput(AIOutput):
     slides: List[SlideAnalysis] = Field(default_factory=list)
 
 
-class ImageGateOutput(BaseModel):
+class ImageGateOutput(AIOutput):
     verdict: Literal["good", "unreadable"] = Field(
         ...,
         description="'good' if images are readable/understandable; 'unreadable' only if blank/corrupted/unintelligible",
@@ -146,7 +147,7 @@ class ImageIngestionState(TypedDict, total=False):
 # --------------------------------------------------------------------------- #
 # Stage 3 — Workflow 3A: SEO & Packaging Playbook Research Schemas & State
 # --------------------------------------------------------------------------- #
-class PlannedQueries(BaseModel):
+class PlannedQueries(AIOutput):
     platform_seo_query: str = Field(
         ...,
         description="Concise 4-8 word query for current-year title, description, caption, and hashtag best practices for the selected placement(s)",
@@ -169,7 +170,7 @@ class ResearchSource(BaseModel):
     provider: str = "wigolo"
 
 
-class ResearchContext(BaseModel):
+class ResearchContext(AIOutput):
     playbook_mode: str = Field(
         default="seo_packaging",
         description="Playbook mode identifier ('seo_packaging')",

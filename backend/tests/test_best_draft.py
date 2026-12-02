@@ -94,3 +94,35 @@ def test_pass_mark_comes_from_the_score_not_the_ai_flag(monkeypatch: pytest.Monk
     out = _run(monkeypatch, [overly_kind] * 6)
 
     assert out["passed"] is False
+
+
+def _incomplete(total_hint: int) -> CriticVerdict:
+    """The AI left two categories out (what produced 'Hook & title 0/30' and 'Formatting 0/25')."""
+    return CriticVerdict(
+        seo_score=total_hint,
+        passed=True,
+        score_breakdown=ScoreBreakdown.model_validate({"discoverability": 23, "factual_accuracy": 19}),
+    )
+
+
+def test_a_grade_with_missing_categories_is_asked_again_not_counted_as_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 1st grade incomplete -> re-asked; then two complete agreeing grades
+    out = _run(monkeypatch, [_incomplete(42), 86, 84])
+
+    assert out["seo_score"] == 84
+    assert out["passed"] is True
+    assert all(v["points"] is not None for v in out["score_breakdown"].values())
+    assert out["_calls"]["critic"] == 3
+
+
+def test_if_the_ai_never_completes_the_breakdown_its_total_is_used_not_zeros(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = _run(monkeypatch, [_incomplete(88)] * 12)
+
+    assert out["seo_score"] == 88  # not 42 from counting missing categories as 0
+    assert out["score_breakdown"] is None
+
+
+def test_text_points_without_a_number_count_as_missing() -> None:
+    b = ScoreBreakdown.model_validate({"hook_and_title": "strong hook", "discoverability": 20, "formatting": 20, "factual_accuracy": 20})
+
+    assert b.hook_and_title is None

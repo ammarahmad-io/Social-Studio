@@ -39,6 +39,7 @@ CREATOR_DIRECTION_SCORE_CAP = 75  # below the 80 pass mark, so ignoring the crea
 PASS_SCORE = 80
 CRITIC_GRADES = 2  # each draft is graded twice…
 CRITIC_DISAGREEMENT_POINTS = 8  # …and a third time if the two grades differ by more than this
+CRITIC_INCOMPLETE_RETRIES = 2  # re-ask when the AI leaves categories out of its breakdown
 YT_MIN_CHAPTERS = 3
 YT_MIN_CHAPTER_SEC = 10
 
@@ -581,19 +582,23 @@ def _attempt_rank(attempt: Dict[str, Any]) -> Tuple[int, int, int]:
 
 
 def _verdict_points(verdict: CriticVerdict) -> Tuple[int, Optional[Dict[str, Dict[str, Any]]]]:
-    """Total score and per-category breakdown (clamped to each max; total = their sum)."""
-    if verdict.score_breakdown is None:
+    """Total score and per-category breakdown (clamped to each max; total = their sum).
+
+    If the AI left any category out, the breakdown is unusable: fall back to the AI's own
+    total and show no breakdown, instead of counting the missing categories as 0.
+    """
+    sb = verdict.score_breakdown
+    if sb is None or not sb.is_complete():
         return int(verdict.seo_score), None
-    raw = verdict.score_breakdown.model_dump()
+    raw = sb.model_dump()
     breakdown = {
         key: {
-            "points": max(0, min(int(raw.get(key) or 0), max_points)),
+            "points": max(0, min(int(raw[key]), max_points)),
             "note": str(raw.get(f"{key}_note") or "").strip(),
         }
         for key, max_points in SCORE_RUBRIC_MAX.items()
     }
-    total = sum(item["points"] for item in breakdown.values())
-    return (total if total > 0 else int(verdict.seo_score)), breakdown
+    return sum(item["points"] for item in breakdown.values()), breakdown
 
 
 def _consensus_grade(
@@ -603,26 +608,30 @@ def _consensus_grade(
     time and keep the middle one. Agreeing grades keep the lower (conservative) one.
 
     The critic model's scores swing ±10 on the same draft, so a single grade decided
-    pass/fail and rewrites partly by luck.
+    pass/fail and rewrites partly by luck. A grade with categories missing is asked again
+    (up to CRITIC_INCOMPLETE_RETRIES times) so it never turns into fake zeros.
     """
     grades = []
-    latency = 0
-    fallback = False
-    fallback_reason = None
+    calls = {"latency": 0, "fallback": False, "reason": None, "tel": {}}
+
+    def _one() -> Tuple[CriticVerdict, int, Optional[Dict[str, Dict[str, Any]]]]:
+        result = None
+        for _ in range(1 + CRITIC_INCOMPLETE_RETRIES):
+            verdict, tel = grade()
+            calls["latency"] += int(tel.get("latency_ms", 0))
+            calls["fallback"] = calls["fallback"] or bool(tel.get("fallback_triggered"))
+            calls["reason"] = calls["reason"] or tel.get("fallback_reason")
+            calls["tel"] = tel
+            result = (verdict, *_verdict_points(verdict))
+            if result[2] is not None:  # complete breakdown
+                break
+        return result
+
     for _ in range(CRITIC_GRADES):
-        verdict, tel = grade()
-        grades.append((verdict, *_verdict_points(verdict)))
-        latency += int(tel.get("latency_ms", 0))
-        fallback = fallback or bool(tel.get("fallback_triggered"))
-        fallback_reason = fallback_reason or tel.get("fallback_reason")
-        last_tel = tel
-    if len(grades) >= 2 and max(g[1] for g in grades) - min(g[1] for g in grades) > CRITIC_DISAGREEMENT_POINTS:
-        verdict, tel = grade()
-        grades.append((verdict, *_verdict_points(verdict)))
-        latency += int(tel.get("latency_ms", 0))
-        fallback = fallback or bool(tel.get("fallback_triggered"))
-        fallback_reason = fallback_reason or tel.get("fallback_reason")
-        last_tel = tel
+        grades.append(_one())
+    if max(g[1] for g in grades) - min(g[1] for g in grades) > CRITIC_DISAGREEMENT_POINTS:
+        grades.append(_one())
+    latency, fallback, fallback_reason, last_tel = calls["latency"], calls["fallback"], calls["reason"], calls["tel"]
 
     grades.sort(key=lambda g: g[1])
     chosen = grades[len(grades) // 2] if len(grades) % 2 else grades[0]

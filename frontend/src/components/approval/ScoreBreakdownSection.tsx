@@ -45,7 +45,9 @@ export function ScoreBreakdownSection({ target }: { target: SEOTargetResult }) {
       </ul>
 
       {!breakdown && (
-        <p className="text-[11px] text-slate-500">Per-category points show up on new runs.</p>
+        <p className="text-[11px] text-slate-500">
+          Per-category points aren't available for this draft (older job, or the AI didn't return them). Regenerate to get them.
+        </p>
       )}
 
       {capped && (

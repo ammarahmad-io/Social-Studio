@@ -125,52 +125,6 @@ class XPostSEOOutput(BaseModel):
     hook_rationale: str = Field(..., description="Why this tight framing drives bookmarks and reposts on X")
 
 
-class ScoreBreakdown(BaseModel):
-    """Points per rubric category. No ge/le constraints on purpose: we clamp in code
-    so one out-of-range number from the LLM never fails the whole critic call."""
-
-    model_config = ConfigDict(
-        json_schema_extra=lambda schema: schema.update(
-            required=["hook_and_title", "discoverability", "formatting", "factual_accuracy"]
-        )
-    )
-
-    hook_and_title: int = Field(0, description="0-30: hook strength & title alignment with the playbook")
-    hook_and_title_note: str = Field("", description="One short sentence explaining these points")
-    discoverability: int = Field(0, description="0-25: keyword integration from ContentBrief & hashtag/tag strategy")
-    discoverability_note: str = Field("", description="One short sentence explaining these points")
-    formatting: int = Field(0, description="0-25: platform-native formatting, description structure, avoids things_to_avoid")
-    formatting_note: str = Field("", description="One short sentence explaining these points")
-    factual_accuracy: int = Field(0, description="0-20: every claim grounded in ContentBrief / user_instructions")
-    factual_accuracy_note: str = Field("", description="One short sentence explaining these points")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _points_from_text(cls, data: Any) -> Any:
-        """Accept '24/30: reason' or '18' where a number is expected; a reason after ':' fills the note."""
-        if not isinstance(data, dict):
-            return data
-        data = dict(data)
-        for key in ("hook_and_title", "discoverability", "formatting", "factual_accuracy"):
-            value = data.get(key)
-            if isinstance(value, str):
-                match = _POINTS_TEXT_RE.match(value)
-                data[key] = int(match.group(1)) if match else 0
-                reason = (match.group(2) or "").strip() if match else ""
-                if reason and not data.get(f"{key}_note"):
-                    data[f"{key}_note"] = reason
-        return data
-
-
-# Max points per category; must match the critic rubric and frontend/src/lib/scoreRubric.ts.
-SCORE_RUBRIC_MAX: Dict[str, int] = {
-    "hook_and_title": 30,
-    "discoverability": 25,
-    "formatting": 25,
-    "factual_accuracy": 20,
-}
-
-
 def _require_in_ai_schema(*fields: str):
     """Mark fields as required in the JSON schema the AI sees, while Python keeps its defaults.
 
@@ -190,6 +144,57 @@ def _require_in_ai_schema(*fields: str):
                 prop.update(options[0])
 
     return _extra
+
+
+BREAKDOWN_KEYS = ("hook_and_title", "discoverability", "formatting", "factual_accuracy")
+
+
+class ScoreBreakdown(BaseModel):
+    """Points per rubric category. No ge/le constraints on purpose: we clamp in code
+    so one out-of-range number from the LLM never fails the whole critic call.
+
+    A category the AI left out stays None (missing), never 0: counting it as 0 turned
+    a good draft into "42/100 · Hook & title 0/30"."""
+
+    model_config = ConfigDict(json_schema_extra=_require_in_ai_schema(*BREAKDOWN_KEYS))
+
+    def is_complete(self) -> bool:
+        return all(getattr(self, key) is not None for key in BREAKDOWN_KEYS)
+
+    hook_and_title: Optional[int] = Field(None, description="0-30: hook strength & title alignment with the playbook")
+    hook_and_title_note: str = Field("", description="One short sentence explaining these points")
+    discoverability: Optional[int] = Field(None, description="0-25: keyword integration from ContentBrief & hashtag/tag strategy")
+    discoverability_note: str = Field("", description="One short sentence explaining these points")
+    formatting: Optional[int] = Field(None, description="0-25: platform-native formatting, description structure, avoids things_to_avoid")
+    formatting_note: str = Field("", description="One short sentence explaining these points")
+    factual_accuracy: Optional[int] = Field(None, description="0-20: every claim grounded in ContentBrief / user_instructions")
+    factual_accuracy_note: str = Field("", description="One short sentence explaining these points")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _points_from_text(cls, data: Any) -> Any:
+        """Accept '24/30: reason' or '18' where a number is expected; a reason after ':' fills the note."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        for key in BREAKDOWN_KEYS:
+            value = data.get(key)
+            if isinstance(value, str):
+                match = _POINTS_TEXT_RE.match(value)
+                data[key] = int(match.group(1)) if match else None  # no number = missing, never 0
+                reason = (match.group(2) or "").strip() if match else ""
+                if reason and not data.get(f"{key}_note"):
+                    data[f"{key}_note"] = reason
+        return data
+
+
+# Max points per category; must match the critic rubric and frontend/src/lib/scoreRubric.ts.
+SCORE_RUBRIC_MAX: Dict[str, int] = {
+    "hook_and_title": 30,
+    "discoverability": 25,
+    "formatting": 25,
+    "factual_accuracy": 20,
+}
 
 
 class CriticVerdict(BaseModel):

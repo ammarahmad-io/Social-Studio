@@ -64,7 +64,7 @@ def test_requested_title_over_the_platform_limit_is_not_forced() -> None:
 
 # --- Writer + critic ------------------------------------------------------------- #
 def _run(monkeypatch: pytest.MonkeyPatch, verdict: CriticVerdict, notes: str, seen: Dict[str, Any]) -> dict:
-    def _mock_llm(schema: Any, messages: List[Any]) -> Any:
+    def _mock_llm(schema: Any, messages: List[Any], **_kw: Any) -> Any:
         if schema is YouTubeShortsSEOOutput:
             seen["writer_system"] = messages[0].content
             seen["writer_user"] = messages[1].content
@@ -137,7 +137,7 @@ def test_without_notes_nothing_changes(monkeypatch: pytest.MonkeyPatch) -> None:
 def _brief_prompt(monkeypatch: pytest.MonkeyPatch, notes: str) -> str:
     seen: Dict[str, str] = {}
 
-    def _mock_llm(schema: Any, messages: List[Any]) -> Any:
+    def _mock_llm(schema: Any, messages: List[Any], **_kw: Any) -> Any:
         seen["user"] = messages[1].content
         return schema(verdict="no_speech", reason="x", content_brief=None), _TEL
 

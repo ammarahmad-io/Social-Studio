@@ -161,16 +161,21 @@ def invoke_structured_with_telemetry(
     messages: List[Any],
     primary_override: Optional[Runnable] = None,
     fallback_override: Optional[Runnable] = None,
+    temperature: Optional[float] = None,
 ) -> Tuple[T, Dict[str, Any]]:
-    """Invoke Agnes primary (Layer 1 + 2), failing over to Groq (Layer 3) with full telemetry."""
+    """Invoke Agnes primary (Layer 1 + 2), failing over to Groq (Layer 3) with full telemetry.
+
+    `temperature` overrides the default (0.2), e.g. 0.0 for steadier grading.
+    """
     start = time.perf_counter()
     fallback_reason: Optional[str] = None
+    temp_kw: Dict[str, Any] = {"temperature": temperature} if temperature is not None else {}
 
     # Attempt Primary (Agnes AI)
     primary_runnable = primary_override
     if primary_runnable is None and settings.AGNES_API_KEY:
         try:
-            primary_runnable = build_agnes_structured_runnable(schema)
+            primary_runnable = build_agnes_structured_runnable(schema, **temp_kw)
         except Exception as exc:  # noqa: BLE001
             fallback_reason = f"Agnes setup error: {exc}"
     elif primary_runnable is None:
@@ -194,7 +199,7 @@ def invoke_structured_with_telemetry(
             logger.warning("Agnes primary LLM failed (%s); failing over to Groq.", fallback_reason)
 
     # Layer 3 Failover: Groq (llama-3.3-70b-versatile)
-    fallback_runnable = fallback_override or build_groq_structured_runnable(schema)
+    fallback_runnable = fallback_override or build_groq_structured_runnable(schema, **temp_kw)
     result = _invoke_with_rate_limit_wait(fallback_runnable, messages, "Groq text fallback")
     if not isinstance(result, schema):
         result = schema.model_validate(result)

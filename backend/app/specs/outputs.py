@@ -2,8 +2,9 @@
 
 import re
 from typing import Any, Dict, List, Optional, Type
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+_POINTS_TEXT_RE = re.compile(r"^\s*(\d+)\s*(?:/\s*\d+)?\s*(?:[:\-–—.]\s*(.*))?$", re.DOTALL)
 _CHAPTER_LINE_RE = re.compile(
     r"(?m)^\s*((?:\d{1,2}:)?\d{1,2}:\d{2})\s*[-–—|]?\s*(.+?)\s*$"
 )
@@ -128,6 +129,12 @@ class ScoreBreakdown(BaseModel):
     """Points per rubric category. No ge/le constraints on purpose: we clamp in code
     so one out-of-range number from the LLM never fails the whole critic call."""
 
+    model_config = ConfigDict(
+        json_schema_extra=lambda schema: schema.update(
+            required=["hook_and_title", "discoverability", "formatting", "factual_accuracy"]
+        )
+    )
+
     hook_and_title: int = Field(0, description="0-30: hook strength & title alignment with the playbook")
     hook_and_title_note: str = Field("", description="One short sentence explaining these points")
     discoverability: int = Field(0, description="0-25: keyword integration from ContentBrief & hashtag/tag strategy")
@@ -136,6 +143,23 @@ class ScoreBreakdown(BaseModel):
     formatting_note: str = Field("", description="One short sentence explaining these points")
     factual_accuracy: int = Field(0, description="0-20: every claim grounded in ContentBrief / user_instructions")
     factual_accuracy_note: str = Field("", description="One short sentence explaining these points")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _points_from_text(cls, data: Any) -> Any:
+        """Accept '24/30: reason' or '18' where a number is expected; a reason after ':' fills the note."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        for key in ("hook_and_title", "discoverability", "formatting", "factual_accuracy"):
+            value = data.get(key)
+            if isinstance(value, str):
+                match = _POINTS_TEXT_RE.match(value)
+                data[key] = int(match.group(1)) if match else 0
+                reason = (match.group(2) or "").strip() if match else ""
+                if reason and not data.get(f"{key}_note"):
+                    data[f"{key}_note"] = reason
+        return data
 
 
 # Max points per category; must match the critic rubric and frontend/src/lib/scoreRubric.ts.
@@ -147,7 +171,30 @@ SCORE_RUBRIC_MAX: Dict[str, int] = {
 }
 
 
+def _require_in_ai_schema(*fields: str):
+    """Mark fields as required in the JSON schema the AI sees, while Python keeps its defaults.
+
+    The AI often skips optional fields (the critic left out score_breakdown ~2/3 of the
+    time), but a hard Python requirement would trigger the slow fallback model instead.
+    """
+
+    def _extra(schema: Dict[str, Any]) -> None:
+        required = schema.setdefault("required", [])
+        required.extend(f for f in fields if f not in required)
+        for name in fields:  # drop the "or null" option so the AI can't send nothing
+            prop = schema.get("properties", {}).get(name, {})
+            options = [o for o in prop.get("anyOf", []) if o.get("type") != "null"]
+            if len(options) == 1:
+                prop.pop("anyOf")
+                prop.pop("default", None)
+                prop.update(options[0])
+
+    return _extra
+
+
 class CriticVerdict(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_require_in_ai_schema("score_breakdown"))
+
     score_breakdown: Optional[ScoreBreakdown] = Field(
         default=None,
         description="Points per rubric category; seo_score should equal their sum",

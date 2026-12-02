@@ -262,7 +262,7 @@ def test_web_research_graph_end_to_end(monkeypatch: pytest.MonkeyPatch) -> None:
     # --- Case A: Active Wigolo Search ---
     llm_calls: List[str] = []
 
-    def _mock_llm(schema: Any, messages: List[Any]) -> Any:
+    def _mock_llm(schema: Any, messages: List[Any], **_kw: Any) -> Any:
         llm_calls.append(schema.__name__)
         if schema is PlannedQueries:
             return PlannedQueries(

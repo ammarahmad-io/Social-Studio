@@ -305,6 +305,13 @@ Score the generated {spec.label} SEO draft on a 0-100 rubric:
 - Platform-native formatting, description structure, & avoidance of `things_to_avoid` (25 pts)
 - Strict factual grounding in ContentBrief + user_instructions (zero invented claims) (20 pts)
 
+SCORING ANCHORS (use them so the same draft always gets the same points):
+- hook_and_title: 27-30 = specific, main keyword in the first ~40 chars, clear curiosity or benefit, fits a playbook formula or the creator's direction; 18-26 = clear but generic, or keyword buried; 0-17 = vague, clickbait mismatch, or keyword missing.
+- discoverability: 22-25 = main keyword in the title AND the first description line, hashtags/tags relevant and within the playbook's count; 14-21 = keywords present but not front-loaded, or tags partly generic; 0-13 = keywords missing or tag stuffing.
+- formatting: 22-25 = native structure (hook line, scannable sections, CTA placement per playbook), nothing from `things_to_avoid`; 14-21 = minor structure issues; 0-13 = wall of text or breaks `things_to_avoid`.
+- factual_accuracy: 20 = every claim traceable to the ContentBrief or creator notes; 15-19 = one vague or slightly overstated phrase; 0-14 = any invented claim, number or promise.
+Score each category independently against these anchors; do not round up for overall impression.
+
 Fill `score_breakdown` with the points you gave each category (`hook_and_title` 0-30, `discoverability` 0-25, `formatting` 0-25, `factual_accuracy` 0-20) plus one short, plain-English sentence per category (`*_note`) saying why. `seo_score` MUST equal the sum of the four category points.
 
 CREATOR DIRECTION (only when Creator Instructions are given):
@@ -436,6 +443,7 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
             SystemMessage(content=_build_critic_system_prompt(spec)),
             HumanMessage(content=critic_prompt),
         ],
+        temperature=0.0,  # grading should be as repeatable as possible
     )
     timings["critic_ms"] = timings.get("critic_ms", 0) + int(tel.get("latency_ms", 0))
 

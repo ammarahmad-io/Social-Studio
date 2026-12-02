@@ -53,7 +53,7 @@ def test_placeholder_links_are_flagged():
 def test_critic_is_told_the_video_length(monkeypatch: pytest.MonkeyPatch):
     seen: dict = {}
 
-    def _mock_llm(schema: Any, messages: List[Any]) -> Any:
+    def _mock_llm(schema: Any, messages: List[Any], **_kw: Any) -> Any:
         tel = {"llm_provider": "t", "llm_model": "t", "fallback_triggered": False, "fallback_reason": None, "latency_ms": 1}
         if schema is YouTubeShortsSEOOutput:
             seen["writer_system"] = messages[0].content

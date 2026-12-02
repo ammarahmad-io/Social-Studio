@@ -82,8 +82,10 @@ export function ScoreBreakdownSection({ target }: { target: SEOTargetResult }) {
             any fails the draft and caps the score at {VIOLATION_SCORE_CAP}.
           </p>
           <p>
-            It <b className="text-slate-100">passes</b> at {PASS_SCORE}+ with no broken limits. Otherwise the AI rewrites
-            it (up to 2 times) using the critic's feedback.
+            Each draft is graded twice (three times if the grades disagree) and the middle grade is used, because AI
+            graders vary. It <b className="text-slate-100">passes</b> at {PASS_SCORE}+ with no broken limits. Otherwise
+            the AI rewrites it (up to 2 times) using the critic's feedback, and you get the{' '}
+            <b className="text-slate-100">best</b> version, not just the last one.
           </p>
           <p className="text-slate-400">
             The score grades the writing, not future views. It's for the AI's draft and doesn't change as you edit; the

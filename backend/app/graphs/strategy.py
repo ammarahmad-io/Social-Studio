@@ -11,7 +11,7 @@ import logging
 import re
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Literal, Optional, TypedDict
+from typing import Any, Dict, List, Literal, Optional, Tuple, TypedDict
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
@@ -35,6 +35,9 @@ _TIMESTAMP_LINE_RE = re.compile(r"(?m)^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\b")
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _PLACEHOLDER_RE = re.compile(r"\[(?:link|url|insert[^\]]*|your [^\]]*)\]", re.IGNORECASE)
 CREATOR_DIRECTION_SCORE_CAP = 75  # below the 80 pass mark, so ignoring the creator triggers a rewrite
+PASS_SCORE = 80
+CRITIC_GRADES = 2  # each draft is graded twice…
+CRITIC_DISAGREEMENT_POINTS = 8  # …and a third time if the two grades differ by more than this
 YT_MIN_CHAPTERS = 3
 YT_MIN_CHAPTER_SEC = 10
 
@@ -60,6 +63,7 @@ class SEOStrategyState(TypedDict, total=False):
     score_breakdown: Optional[Dict[str, Dict[str, Any]]]
     follows_creator_direction: Optional[bool]
     passed: bool
+    best_attempt: Optional[Dict[str, Any]]  # best draft of the rewrite loop (returned at the end)
     editor_fields: Dict[str, Any]
     llm_telemetry: Dict[str, Any]
     timings_ms: Dict[str, int]
@@ -437,35 +441,21 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
         f"{json.dumps(playbook, ensure_ascii=False, indent=2)}"
     )
 
-    verdict, tel = invoke_structured_with_telemetry(
-        CriticVerdict,
-        [
-            SystemMessage(content=_build_critic_system_prompt(spec)),
-            HumanMessage(content=critic_prompt),
-        ],
-        temperature=0.0,  # grading should be as repeatable as possible
-    )
+    messages = [
+        SystemMessage(content=_build_critic_system_prompt(spec)),
+        HumanMessage(content=critic_prompt),
+    ]
+
+    def _grade() -> Tuple[CriticVerdict, Dict[str, Any]]:
+        return invoke_structured_with_telemetry(
+            CriticVerdict, messages, temperature=0.0  # grading should be as repeatable as possible
+        )
+
+    verdict, seo_score, score_breakdown, tel = _consensus_grade(_grade)
     timings["critic_ms"] = timings.get("critic_ms", 0) + int(tel.get("latency_ms", 0))
 
-    # Per-category points: clamp to each max, and make the total equal their sum so the
-    # breakdown shown in the UI always adds up to the score.
-    seo_score = int(verdict.seo_score)
-    score_breakdown: Optional[Dict[str, Dict[str, Any]]] = None
-    if verdict.score_breakdown is not None:
-        raw = verdict.score_breakdown.model_dump()
-        score_breakdown = {
-            key: {
-                "points": max(0, min(int(raw.get(key) or 0), max_points)),
-                "note": str(raw.get(f"{key}_note") or "").strip(),
-            }
-            for key, max_points in SCORE_RUBRIC_MAX.items()
-        }
-        total = sum(item["points"] for item in score_breakdown.values())
-        if total > 0:
-            seo_score = total
-
-    # Deterministic violations ALWAYS override LLM approval
-    passed = bool(verdict.passed) and len(violations) == 0
+    # The final score decides the pass mark (the AI's own passed flag is often inconsistent with it).
+    passed = seo_score >= PASS_SCORE and len(violations) == 0
     if violations:
         passed = False
         seo_score = min(seo_score, 65)
@@ -495,7 +485,7 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
         "latency_ms": int(prev_tel.get("latency_ms", 0)) + int(tel.get("latency_ms", 0)),
     }
 
-    return {
+    result = {
         "deterministic_violations": violations,
         "seo_score": seo_score,
         "score_breakdown": score_breakdown,
@@ -503,8 +493,116 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
         "passed": passed,
         "critic_strengths": verdict.strengths,
         "critic_feedback": feedback,
-        "llm_telemetry": merged_tel,
-        "timings_ms": timings,
+    }
+
+    # Remember the best attempt so far: a later rewrite can be worse than an earlier one.
+    best = state.get("best_attempt")
+    candidate = {
+        **result,
+        "draft_metadata": draft_dict,
+        "editor_fields": state.get("editor_fields"),
+        "attempt": int(state.get("revision_count", 0)),
+    }
+    if best is None or _attempt_rank(candidate) >= _attempt_rank(best):  # ties go to the newer draft
+        best = candidate
+
+    return {**result, "best_attempt": best, "llm_telemetry": merged_tel, "timings_ms": timings}
+
+
+def _attempt_rank(attempt: Dict[str, Any]) -> Tuple[int, int, int]:
+    """Passing beats failing, then higher score, then fewer hard-rule violations."""
+    return (
+        1 if attempt.get("passed") else 0,
+        int(attempt.get("seo_score") or 0),
+        -len(attempt.get("deterministic_violations") or []),
+    )
+
+
+def _verdict_points(verdict: CriticVerdict) -> Tuple[int, Optional[Dict[str, Dict[str, Any]]]]:
+    """Total score and per-category breakdown (clamped to each max; total = their sum)."""
+    if verdict.score_breakdown is None:
+        return int(verdict.seo_score), None
+    raw = verdict.score_breakdown.model_dump()
+    breakdown = {
+        key: {
+            "points": max(0, min(int(raw.get(key) or 0), max_points)),
+            "note": str(raw.get(f"{key}_note") or "").strip(),
+        }
+        for key, max_points in SCORE_RUBRIC_MAX.items()
+    }
+    total = sum(item["points"] for item in breakdown.values())
+    return (total if total > 0 else int(verdict.seo_score)), breakdown
+
+
+def _consensus_grade(
+    grade: Any,
+) -> Tuple[CriticVerdict, int, Optional[Dict[str, Dict[str, Any]]], Dict[str, Any]]:
+    """Grade twice; if the two disagree by more than CRITIC_DISAGREEMENT_POINTS, grade a third
+    time and keep the middle one. Agreeing grades keep the lower (conservative) one.
+
+    The critic model's scores swing ±10 on the same draft, so a single grade decided
+    pass/fail and rewrites partly by luck.
+    """
+    grades = []
+    latency = 0
+    fallback = False
+    fallback_reason = None
+    for _ in range(CRITIC_GRADES):
+        verdict, tel = grade()
+        grades.append((verdict, *_verdict_points(verdict)))
+        latency += int(tel.get("latency_ms", 0))
+        fallback = fallback or bool(tel.get("fallback_triggered"))
+        fallback_reason = fallback_reason or tel.get("fallback_reason")
+        last_tel = tel
+    if len(grades) >= 2 and max(g[1] for g in grades) - min(g[1] for g in grades) > CRITIC_DISAGREEMENT_POINTS:
+        verdict, tel = grade()
+        grades.append((verdict, *_verdict_points(verdict)))
+        latency += int(tel.get("latency_ms", 0))
+        fallback = fallback or bool(tel.get("fallback_triggered"))
+        fallback_reason = fallback_reason or tel.get("fallback_reason")
+        last_tel = tel
+
+    grades.sort(key=lambda g: g[1])
+    chosen = grades[len(grades) // 2] if len(grades) % 2 else grades[0]
+    merged_tel = {
+        **last_tel,
+        "latency_ms": latency,
+        "fallback_triggered": fallback,
+        "fallback_reason": fallback_reason,
+        "critic_grades": [g[1] for g in grades],
+    }
+    return chosen[0], chosen[1], chosen[2], merged_tel
+
+
+def finalize_best_node(state: SEOStrategyState) -> Dict[str, Any]:
+    """Return the best attempt of the loop, not necessarily the last one."""
+    best = state.get("best_attempt")
+    if not best or best.get("attempt") == int(state.get("revision_count", 0)):
+        return {}
+    logger.info(
+        "Using attempt #%s for %s (score %s) instead of the last attempt (score %s).",
+        best.get("attempt"),
+        state.get("spec_key"),
+        best.get("seo_score"),
+        state.get("seo_score"),
+    )
+    return {
+        # Quick Stats shows which version this is ("First draft" / "Improved over N revisions").
+        "revision_count": int(best.get("attempt") or 0),
+        **{
+            key: best[key]
+            for key in (
+            "draft_metadata",
+            "editor_fields",
+            "seo_score",
+            "score_breakdown",
+            "follows_creator_direction",
+            "passed",
+            "critic_strengths",
+                "critic_feedback",
+                "deterministic_violations",
+            )
+        },
     }
 
 
@@ -522,10 +620,10 @@ def prepare_revision_node(state: SEOStrategyState) -> Dict[str, Any]:
 
 def route_after_critic(
     state: SEOStrategyState,
-) -> Literal["prepare_revision_node", "__end__"]:
+) -> Literal["prepare_revision_node", "finalize_best_node"]:
     if not state.get("passed", False) and int(state.get("revision_count", 0)) < MAX_REVISIONS:
         return "prepare_revision_node"
-    return "__end__"
+    return "finalize_best_node"
 
 
 def build_seo_strategy_subgraph():
@@ -534,6 +632,7 @@ def build_seo_strategy_subgraph():
     builder.add_node("strategist_node", strategist_node)
     builder.add_node("critic_node", critic_node)
     builder.add_node("prepare_revision_node", prepare_revision_node)
+    builder.add_node("finalize_best_node", finalize_best_node)
 
     builder.add_edge(START, "strategist_node")
     builder.add_edge("strategist_node", "critic_node")
@@ -542,10 +641,11 @@ def build_seo_strategy_subgraph():
         route_after_critic,
         {
             "prepare_revision_node": "prepare_revision_node",
-            "__end__": END,
+            "finalize_best_node": "finalize_best_node",
         },
     )
     builder.add_edge("prepare_revision_node", "strategist_node")
+    builder.add_edge("finalize_best_node", END)
 
     return builder.compile(checkpointer=None)
 

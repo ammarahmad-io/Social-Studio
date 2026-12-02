@@ -115,6 +115,7 @@ def _serialize_targets_for_post(
             "label": spec.label if spec else snap_item.get("label", row.spec_key),
             "seo_score": int(row.seo_score) if row.seo_score is not None else int(snap_item.get("seo_score", 0)),
             "score_breakdown": snap_item.get("score_breakdown"),
+            "follows_creator_direction": snap_item.get("follows_creator_direction"),
             "passed": bool(snap_item.get("passed", (row.seo_score or 0) >= 80)),
             "revision_count": int(snap_item.get("revision_count", 0)),
             "publish_status": row.publish_status,

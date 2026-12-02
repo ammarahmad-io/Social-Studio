@@ -30,7 +30,7 @@ def _brief() -> dict:
 
 
 def _run(monkeypatch: pytest.MonkeyPatch, verdict: CriticVerdict, title: str = "Claude Builds Apps") -> dict:
-    def _mock_llm(schema: Any, messages: List[Any]) -> Any:
+    def _mock_llm(schema: Any, messages: List[Any], **_kw: Any) -> Any:
         if schema is YouTubeShortsSEOOutput:
             return (
                 YouTubeShortsSEOOutput(
@@ -109,3 +109,51 @@ def test_missing_breakdown_keeps_the_overall_score(monkeypatch: pytest.MonkeyPat
 
     assert out["seo_score"] == 84
     assert out["score_breakdown"] is None
+
+
+def test_the_ai_is_told_the_breakdown_is_required() -> None:
+    """Agnes skipped the optional breakdown ~2/3 of the time; the schema it sees must require it."""
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+
+    params = convert_to_openai_tool(CriticVerdict)["function"]["parameters"]
+
+    assert "score_breakdown" in params["required"]
+    breakdown = params["properties"]["score_breakdown"]
+    assert set(breakdown["required"]) >= {"hook_and_title", "discoverability", "formatting", "factual_accuracy"}
+
+
+def test_python_still_tolerates_a_missing_breakdown() -> None:
+    assert CriticVerdict(seo_score=80, passed=True).score_breakdown is None
+
+
+def test_critic_runs_at_temperature_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: Dict[str, Any] = {}
+
+    def _mock(schema: Any, messages: List[Any], temperature: Any = None, **kw: Any) -> Any:
+        if schema is YouTubeShortsSEOOutput:
+            return (
+                YouTubeShortsSEOOutput(title="T", description="D", tags=["a"], hashtags=["#A"], pinned_comment="p", hook_rationale="h"),
+                _TEL,
+            )
+        seen["critic_temperature"] = temperature
+        return CriticVerdict(seo_score=90, passed=True), _TEL
+
+    monkeypatch.setattr("app.graphs.strategy.invoke_structured_with_telemetry", _mock)
+    run_seo_strategy_for_placement(post_id="p", spec_key="youtube_shorts", content_brief=_brief(), language="english")
+
+    assert seen["critic_temperature"] == 0.0
+
+
+def test_breakdown_accepts_points_written_as_text() -> None:
+    """The AI sometimes writes '24/30: reason' instead of a number; keep it instead of failing over."""
+    b = ScoreBreakdown.model_validate(
+        {
+            "hook_and_title": "24/30: title front-loads the keyword",
+            "discoverability": "18",
+            "formatting": 20,
+            "factual_accuracy": "20/20",
+        }
+    )
+
+    assert (b.hook_and_title, b.discoverability, b.formatting, b.factual_accuracy) == (24, 18, 20, 20)
+    assert b.hook_and_title_note == "title front-loads the keyword"

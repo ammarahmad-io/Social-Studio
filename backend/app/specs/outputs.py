@@ -1,15 +1,45 @@
 """Stage 3 (Workflow 3B): Platform-Specific Pydantic SEO Output Schemas."""
 
+import json
 import re
-from typing import Any, Dict, List, Optional, Type
-from pydantic import BaseModel, Field
+from typing import Any, Dict, List, Optional, Type, get_origin
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+_POINTS_TEXT_RE = re.compile(r"^\s*(\d+)\s*(?:/\s*\d+)?\s*(?:[:\-–—.]\s*(.*))?$", re.DOTALL)
 _CHAPTER_LINE_RE = re.compile(
     r"(?m)^\s*((?:\d{1,2}:)?\d{1,2}:\d{2})\s*[-–—|]?\s*(.+?)\s*$"
 )
 
 
-class YouTubeLongSEOOutput(BaseModel):
+class AIOutput(BaseModel):
+    """Base for models the AI fills in. Some models send list fields as JSON text
+    ('["a", "b"]') or a single string; accept those instead of failing validation, which
+    would otherwise switch to the slow fallback model."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _lists_from_text(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        for name, field in cls.model_fields.items():
+            value = data.get(name)
+            if not isinstance(value, str) or get_origin(field.annotation) not in (list, List):
+                continue
+            text = value.strip()
+            if text.startswith("["):
+                try:
+                    parsed = json.loads(text)
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, list):
+                    data[name] = parsed
+                    continue
+            data[name] = [text] if text else []
+        return data
+
+
+class YouTubeLongSEOOutput(AIOutput):
     title: str = Field(..., description="High-CTR YouTube video title (<= 100 chars, front-loaded primary keyword)")
     description: str = Field(
         ...,
@@ -31,7 +61,7 @@ class YouTubeLongSEOOutput(BaseModel):
     hook_rationale: str = Field(..., description="Brief explanation of why this title/hook wins clicks")
 
 
-class YouTubeShortsSEOOutput(BaseModel):
+class YouTubeShortsSEOOutput(AIOutput):
     title: str = Field(..., description="Punchy mobile-friendly YouTube Shorts title (<= 100 chars, ideally <= 65 chars)")
     description: str = Field(
         ...,
@@ -49,7 +79,7 @@ class YouTubeShortsSEOOutput(BaseModel):
     hook_rationale: str = Field(..., description="Why this Shorts packaging maximizes swipe-retention & search discovery")
 
 
-class InstagramSEOOutput(BaseModel):
+class InstagramSEOOutput(AIOutput):
     caption: str = Field(
         ...,
         description="Instagram caption (<= 2200 chars) with scroll-stopping first line, readable spacing, and save/share CTA",
@@ -64,7 +94,7 @@ class InstagramSEOOutput(BaseModel):
     hook_rationale: str = Field(..., description="Why this first-line hook and CTA fit Instagram discovery")
 
 
-class TikTokSEOOutput(BaseModel):
+class TikTokSEOOutput(AIOutput):
     caption: str = Field(
         ...,
         description="TikTok caption (<= 2200 UTF-16 runes) with search-friendly opening hook and comment trigger",
@@ -78,7 +108,7 @@ class TikTokSEOOutput(BaseModel):
     hook_rationale: str = Field(..., description="Why this caption boosts TikTok search & comments")
 
 
-class LinkedInSEOOutput(BaseModel):
+class LinkedInSEOOutput(AIOutput):
     caption: str = Field(
         ...,
         description="LinkedIn post body (<= 3000 chars) with a crisp 2-3 line hook before '...see more', structured insights, and discussion CTA",
@@ -95,7 +125,7 @@ class LinkedInSEOOutput(BaseModel):
     hook_rationale: str = Field(..., description="Why this hook wins clicks on '...see more' in the LinkedIn feed")
 
 
-class FacebookSEOOutput(BaseModel):
+class FacebookSEOOutput(AIOutput):
     caption: str = Field(
         ...,
         description="Facebook post/Reel caption with engaging opening line, clear value, and share/comment prompt",
@@ -108,7 +138,7 @@ class FacebookSEOOutput(BaseModel):
     hook_rationale: str = Field(..., description="Why this copy works for Facebook engagement")
 
 
-class XPostSEOOutput(BaseModel):
+class XPostSEOOutput(AIOutput):
     caption: str = Field(
         ...,
         description="Main X (Twitter) post (STRICTLY <= 280 characters total including any inline hashtags)",
@@ -124,18 +154,67 @@ class XPostSEOOutput(BaseModel):
     hook_rationale: str = Field(..., description="Why this tight framing drives bookmarks and reposts on X")
 
 
+def _require_in_ai_schema(*fields: str):
+    """Mark fields as required in the JSON schema the AI sees, while Python keeps its defaults.
+
+    The AI often skips optional fields (the critic left out score_breakdown ~2/3 of the
+    time), but a hard Python requirement would trigger the slow fallback model instead.
+    """
+
+    def _extra(schema: Dict[str, Any]) -> None:
+        required = schema.setdefault("required", [])
+        required.extend(f for f in fields if f not in required)
+        for name in fields:  # drop the "or null" option so the AI can't send nothing
+            prop = schema.get("properties", {}).get(name, {})
+            options = [o for o in prop.get("anyOf", []) if o.get("type") != "null"]
+            if len(options) == 1:
+                prop.pop("anyOf")
+                prop.pop("default", None)
+                prop.update(options[0])
+
+    return _extra
+
+
+BREAKDOWN_KEYS = ("hook_and_title", "discoverability", "formatting", "factual_accuracy")
+
+
 class ScoreBreakdown(BaseModel):
     """Points per rubric category. No ge/le constraints on purpose: we clamp in code
-    so one out-of-range number from the LLM never fails the whole critic call."""
+    so one out-of-range number from the LLM never fails the whole critic call.
 
-    hook_and_title: int = Field(0, description="0-30: hook strength & title alignment with the playbook")
+    A category the AI left out stays None (missing), never 0: counting it as 0 turned
+    a good draft into "42/100 · Hook & title 0/30"."""
+
+    model_config = ConfigDict(json_schema_extra=_require_in_ai_schema(*BREAKDOWN_KEYS))
+
+    def is_complete(self) -> bool:
+        return all(getattr(self, key) is not None for key in BREAKDOWN_KEYS)
+
+    hook_and_title: Optional[int] = Field(None, description="0-30: hook strength & title alignment with the playbook")
     hook_and_title_note: str = Field("", description="One short sentence explaining these points")
-    discoverability: int = Field(0, description="0-25: keyword integration from ContentBrief & hashtag/tag strategy")
+    discoverability: Optional[int] = Field(None, description="0-25: keyword integration from ContentBrief & hashtag/tag strategy")
     discoverability_note: str = Field("", description="One short sentence explaining these points")
-    formatting: int = Field(0, description="0-25: platform-native formatting, description structure, avoids things_to_avoid")
+    formatting: Optional[int] = Field(None, description="0-25: platform-native formatting, description structure, avoids things_to_avoid")
     formatting_note: str = Field("", description="One short sentence explaining these points")
-    factual_accuracy: int = Field(0, description="0-20: every claim grounded in ContentBrief / user_instructions")
+    factual_accuracy: Optional[int] = Field(None, description="0-20: every claim grounded in ContentBrief / user_instructions")
     factual_accuracy_note: str = Field("", description="One short sentence explaining these points")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _points_from_text(cls, data: Any) -> Any:
+        """Accept '24/30: reason' or '18' where a number is expected; a reason after ':' fills the note."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        for key in BREAKDOWN_KEYS:
+            value = data.get(key)
+            if isinstance(value, str):
+                match = _POINTS_TEXT_RE.match(value)
+                data[key] = int(match.group(1)) if match else None  # no number = missing, never 0
+                reason = (match.group(2) or "").strip() if match else ""
+                if reason and not data.get(f"{key}_note"):
+                    data[f"{key}_note"] = reason
+        return data
 
 
 # Max points per category; must match the critic rubric and frontend/src/lib/scoreRubric.ts.
@@ -147,12 +226,22 @@ SCORE_RUBRIC_MAX: Dict[str, int] = {
 }
 
 
-class CriticVerdict(BaseModel):
+class CriticVerdict(AIOutput):
+    model_config = ConfigDict(json_schema_extra=_require_in_ai_schema("score_breakdown"))
+
     score_breakdown: Optional[ScoreBreakdown] = Field(
         default=None,
         description="Points per rubric category; seo_score should equal their sum",
     )
     seo_score: int = Field(..., ge=0, le=100, description="Overall packaging & SEO quality score from 0 to 100")
+    follows_creator_direction: Optional[bool] = Field(
+        default=None,
+        description="Only when creator instructions are given: True if the draft follows their focus/angle/title request",
+    )
+    creator_direction_feedback: str = Field(
+        default="",
+        description="If follows_creator_direction is False: one sentence on what the creator asked for and what to change",
+    )
     passed: bool = Field(..., description="True if ready for creator approval; False if it needs revision")
     strengths: List[str] = Field(default_factory=list, description="2-3 concise strengths of the draft")
     feedback: List[str] = Field(
@@ -244,20 +333,9 @@ def _extract_chapters(
         ts, title = match.group(1).strip(), match.group(2).strip()
         if ts and title:
             parsed.append({"timestamp": ts, "title": title})
-    if parsed:
-        return parsed
-
-    # Fallback to ContentBrief chapters when available
-    if isinstance(content_brief, dict) and isinstance(content_brief.get("chapters"), list):
-        return [
-            {
-                "timestamp": str(ch.get("timestamp", "")).strip(),
-                "title": str(ch.get("title", "")).strip(),
-            }
-            for ch in content_brief["chapters"]
-            if isinstance(ch, dict) and ch.get("timestamp")
-        ]
-    return []
+    # No fallback to the video analysis' rough chapter beats: if the writer left chapters out
+    # (e.g. they'd break YouTube's 3+ chapters / 10s rule), the editor must not invent them.
+    return parsed
 
 
 def normalize_to_editor_fields(

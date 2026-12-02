@@ -48,7 +48,7 @@ describe('QuickStatsCard score breakdown', () => {
     render(<QuickStatsCard validation={OK} target={target()} />);
     expect(screen.getByText(/How is this scored/i)).toBeTruthy();
     expect(screen.getByText('Factual accuracy')).toBeTruthy();
-    expect(screen.getByText(/on new runs/i)).toBeTruthy();
+    expect(screen.getByText(/aren't available for this draft/i)).toBeTruthy();
   });
 
   it('says when the score was capped by platform-limit problems', () => {

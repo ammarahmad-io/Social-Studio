@@ -160,6 +160,16 @@ def analyze_transcript_node(state: VideoIngestionState) -> Dict[str, Any]:
     formatted_transcript = _format_timestamped_transcript(
         state.get("transcript_segments") or [], raw_transcript
     )
+    notes = (state.get("user_instructions") or "").strip()
+    direction_block = (
+        "Creator's direction (from their notes):\n"
+        f"{notes}\n"
+        "If this states a focus, angle or audience, center `core_thesis`, `detected_hooks`, the ORDER of "
+        "`key_points` and `candidate_keywords` on that focus, using only what the video actually says. "
+        "Never invent content the video doesn't contain.\n\n"
+        if notes
+        else ""
+    )
     user_prompt = (
         f"Video Metadata:\n"
         f"- post_type: {state.get('post_type', 'short_video')}\n"
@@ -167,6 +177,7 @@ def analyze_transcript_node(state: VideoIngestionState) -> Dict[str, Any]:
         f"- duration_sec: {duration_sec}\n"
         f"- aspect_ratio: {aspect_ratio}\n"
         f"- asr_model_used: {state.get('asr_model_used', 'unknown')}\n\n"
+        f"{direction_block}"
         f"Timestamped Transcript:\n{formatted_transcript}"
     )
 
@@ -265,6 +276,7 @@ def run_video_ingestion(
     duration_sec: Optional[float] = None,
     aspect_ratio: Optional[str] = None,
     post_type: str = "short_video",
+    user_instructions: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Execute the video ingestion subgraph inside an auto-cleaned temporary directory."""
     t0 = time.perf_counter()
@@ -277,6 +289,7 @@ def run_video_ingestion(
             "duration_sec": duration_sec,
             "aspect_ratio": aspect_ratio,
             "post_type": post_type,
+            "user_instructions": (user_instructions or "").strip() or None,
             "work_dir": tmp_dir,
             "retry_count": 0,
             "asr_model_override": None,

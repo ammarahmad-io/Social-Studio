@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 import tempfile
 import time
 from datetime import datetime, timedelta, timezone
@@ -278,6 +279,48 @@ def _cap_youtube_tags(raw_tags: List[str], max_chars: int = 500) -> List[str]:
     return out
 
 
+_TIMESTAMP_LINE_RE = re.compile(r"^\s*(?:\d{1,2}:)?\d{1,2}:\d{2}\b")
+YT_MIN_CHAPTERS = 3
+YT_MIN_CHAPTER_SEC = 10
+
+
+def _chapter_seconds(timestamp: str) -> Optional[int]:
+    parts = str(timestamp).strip().split(":")
+    if not 2 <= len(parts) <= 3 or not all(p.isdigit() for p in parts):
+        return None
+    nums = [int(p) for p in parts]
+    return nums[0] * 60 + nums[1] if len(nums) == 2 else nums[0] * 3600 + nums[1] * 60 + nums[2]
+
+
+def _valid_youtube_chapters(chapters: List[Dict[str, Any]]) -> bool:
+    """YouTube only shows chapters with >= 3 entries, starting at 00:00, each >= 10s."""
+    secs = [_chapter_seconds(c.get("timestamp", "")) for c in chapters]
+    if len(secs) < YT_MIN_CHAPTERS or any(s is None for s in secs) or secs[0] != 0:
+        return False
+    return all(b - a >= YT_MIN_CHAPTER_SEC for a, b in zip(secs, secs[1:]))
+
+
+def _apply_editor_chapters(description: str, chapters: Any) -> str:
+    """Write the editor's chapter list into the description (replacing old chapter lines in place).
+
+    The chapter list in the editor is what the creator sees, so it must be what YouTube gets.
+    Chapters YouTube would ignore are skipped (the editor blocks approval for those anyway).
+    """
+    clean = [c for c in (chapters or []) if isinstance(c, dict) and str(c.get("timestamp", "")).strip()]
+    if not clean or not _valid_youtube_chapters(clean):
+        return description
+    block = [f"{str(c['timestamp']).strip()} {str(c.get('title') or '').strip()}".rstrip() for c in clean]
+
+    lines = description.split("\n")
+    stamp_idx = [i for i, line in enumerate(lines) if _TIMESTAMP_LINE_RE.match(line)]
+    if stamp_idx:
+        first = stamp_idx[0]
+        kept = [line for i, line in enumerate(lines) if i not in set(stamp_idx)]
+        insert_at = first - sum(1 for i in stamp_idx if i < first)
+        return "\n".join(kept[:insert_at] + block + kept[insert_at:]).strip()
+    return f"{description}\n\n" + "\n".join(block) if description else "\n".join(block)
+
+
 def _assemble_youtube_body(
     target: PostTarget, visibility: str
 ) -> Tuple[Dict[str, Any], str]:
@@ -288,6 +331,8 @@ def _assemble_youtube_body(
     description = str(
         meta.get("description") or meta.get("caption") or target.custom_caption or ""
     ).strip()
+    if target.spec_key == "youtube_long":
+        description = _apply_editor_chapters(description, meta.get("chapters"))
 
     raw_hashtags = meta.get("hashtags") or []
     missing_hashtags: List[str] = []

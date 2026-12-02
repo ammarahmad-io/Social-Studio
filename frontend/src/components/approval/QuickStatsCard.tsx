@@ -45,6 +45,18 @@ export function QuickStatsCard({ target, validation }: QuickStatsCardProps) {
               </span>
               {target.passed ? 'Passed AI critic' : 'Critic suggests tweaks'}
             </li>
+            {typeof target.follows_creator_direction === 'boolean' && (
+              <li className="flex items-center gap-2 text-slate-200">
+                <span
+                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
+                    target.follows_creator_direction ? 'bg-emerald-400 text-emerald-950' : 'bg-amber-400 text-amber-950'
+                  }`}
+                >
+                  {target.follows_creator_direction ? <Check size={10} strokeWidth={3.5} /> : <AlertCircle size={10} />}
+                </span>
+                {target.follows_creator_direction ? 'Follows your notes' : "Doesn't fully follow your notes"}
+              </li>
+            )}
             <li className="text-slate-400">
               {target.revision_count > 0
                 ? `Improved over ${target.revision_count} revision${target.revision_count > 1 ? 's' : ''}`
@@ -54,6 +66,13 @@ export function QuickStatsCard({ target, validation }: QuickStatsCardProps) {
         </div>
       ) : (
         <p className="text-xs text-slate-400">No AI score for this platform yet.</p>
+      )}
+
+      {target && !target.passed && (
+        <p className="mt-4 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-[11px] leading-snug text-amber-100">
+          Below the 80 quality bar even after automatic rewrites. This is the best version found. Use{' '}
+          <b>Regenerate</b> with specific feedback below, or edit it yourself.
+        </p>
       )}
 
       {target && <ScoreBreakdownSection target={target} />}

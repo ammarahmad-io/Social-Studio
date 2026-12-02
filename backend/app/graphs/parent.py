@@ -209,6 +209,7 @@ def ingest_node(state: MasterPipelineState) -> Dict[str, Any]:
                 duration_sec=primary.duration_sec,
                 aspect_ratio=aspect_ratio,
                 post_type=post_type,
+                user_instructions=user_instructions,
             )
             verdict = str(res.get("verdict") or "bad_transcript")
             llm_tel = res.get("llm_telemetry") or {}
@@ -524,6 +525,8 @@ def strategy_node(state: MasterPipelineState) -> Dict[str, Any]:
 
     base_instructions = (state.get("user_instructions") or "").strip()
     regen_feedback = (state.get("regeneration_feedback") or "").strip()
+    # The drafts the creator is giving feedback on (from the previous strategy run).
+    previous_targets: Dict[str, Dict[str, Any]] = dict(state.get("generated_targets") or {})
     effective_instructions = base_instructions
     if regen_feedback:
         effective_instructions = (
@@ -560,6 +563,13 @@ def strategy_node(state: MasterPipelineState) -> Dict[str, Any]:
             research_context=research_context,
             user_instructions=effective_instructions or None,
             language=language,
+            # Regenerate: give the writer/critic the exact version the creator gave feedback on.
+            previous_version=(
+                dict((previous_targets.get(spec_key) or {}).get("generated_metadata") or {}) or None
+                if regen_feedback
+                else None
+            ),
+            regeneration_feedback=regen_feedback or None,
         )
         draft_metadata = dict(res.get("draft_metadata") or {})
         editor_fields = dict(
@@ -574,6 +584,7 @@ def strategy_node(state: MasterPipelineState) -> Dict[str, Any]:
             "label": spec.label,
             "seo_score": seo_score,
             "score_breakdown": res.get("score_breakdown"),
+            "follows_creator_direction": res.get("follows_creator_direction"),
             "passed": bool(res.get("passed", False)),
             "revision_count": int(res.get("revision_count", 0)),
             "deterministic_violations": list(res.get("deterministic_violations") or []),

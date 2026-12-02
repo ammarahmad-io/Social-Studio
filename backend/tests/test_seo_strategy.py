@@ -97,7 +97,7 @@ def test_deterministic_checks_catch_tiktok_utf16_runes_and_x_280_limit() -> None
 # 4. Strategy Graph Happy Path (Single Pass, 0 Revisions)
 # --------------------------------------------------------------------------- #
 def test_strategy_graph_happy_path_single_pass(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _mock_llm(schema: Any, messages: List[Any]) -> Any:
+    def _mock_llm(schema: Any, messages: List[Any], **_kw: Any) -> Any:
         if schema is YouTubeShortsSEOOutput:
             return YouTubeShortsSEOOutput(
                 title="Claude Desktop Now Builds & Installs Native Apps in 1 Click",
@@ -152,7 +152,7 @@ def test_strategy_graph_self_corrects_intentional_length_violation(
 ) -> None:
     strategist_calls = {"count": 0}
 
-    def _mock_llm(schema: Any, messages: List[Any]) -> Any:
+    def _mock_llm(schema: Any, messages: List[Any], **_kw: Any) -> Any:
         if schema is XPostSEOOutput:
             strategist_calls["count"] += 1
             if strategist_calls["count"] == 1:
@@ -217,9 +217,10 @@ def test_strategy_graph_self_corrects_intentional_length_violation(
 # 6. Strategy Graph Caps Strictly at 2 Self-Correction Revisions (No Infinite Loop)
 # --------------------------------------------------------------------------- #
 def test_strategy_graph_caps_at_two_revisions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.config.settings.SEO_MAX_REVISIONS", 2)
     strategist_calls = {"count": 0}
 
-    def _mock_llm(schema: Any, messages: List[Any]) -> Any:
+    def _mock_llm(schema: Any, messages: List[Any], **_kw: Any) -> Any:
         if schema is XPostSEOOutput:
             strategist_calls["count"] += 1
             return XPostSEOOutput(
@@ -270,7 +271,7 @@ def test_strategist_enforces_content_vs_packaging_boundary_and_consumes_playbook
 ) -> None:
     captured_messages: dict[str, list[str]] = {}
 
-    def _mock_llm(schema: Any, messages: List[Any]) -> Any:
+    def _mock_llm(schema: Any, messages: List[Any], **_kw: Any) -> Any:
         captured_messages[schema.__name__] = [str(m.content) for m in messages]
         if schema is YouTubeShortsSEOOutput:
             return YouTubeShortsSEOOutput(

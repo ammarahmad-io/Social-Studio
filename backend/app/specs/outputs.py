@@ -1,8 +1,9 @@
 """Stage 3 (Workflow 3B): Platform-Specific Pydantic SEO Output Schemas."""
 
 import json
+import math
 import re
-from typing import Any, Dict, List, Optional, Type, get_origin
+from typing import Any, Dict, List, Optional, Type, get_args, get_origin
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 _POINTS_TEXT_RE = re.compile(r"^\s*(\d+)\s*(?:/\s*\d+)?\s*(?:[:\-–—.]\s*(.*))?$", re.DOTALL)
@@ -11,27 +12,41 @@ _CHAPTER_LINE_RE = re.compile(
 )
 
 
+def _json_from_text(text: str) -> Any:
+    """Parse JSON text, allowing stray closing brackets after it ('{...}}'). None if it isn't valid."""
+    try:
+        parsed, end = json.JSONDecoder().raw_decode(text)
+    except ValueError:
+        return None
+    return None if text[end:].strip(" \n\r\t]}") else parsed
+
+
+def _is_model_field(annotation: Any) -> bool:
+    return any(isinstance(t, type) and issubclass(t, BaseModel) for t in (annotation, *get_args(annotation)))
+
+
 class AIOutput(BaseModel):
     """Base for models the AI fills in. Some models send list fields as JSON text
-    ('["a", "b"]') or a single string; accept those instead of failing validation, which
-    would otherwise switch to the slow fallback model."""
+    ('["a", "b"]') or a single string, and nested objects as JSON text; accept those instead of
+    failing validation, which would otherwise switch to the slow fallback model."""
 
     @model_validator(mode="before")
     @classmethod
-    def _lists_from_text(cls, data: Any) -> Any:
+    def _structures_from_text(cls, data: Any) -> Any:
         if not isinstance(data, dict):
             return data
         data = dict(data)
         for name, field in cls.model_fields.items():
             value = data.get(name)
-            if not isinstance(value, str) or get_origin(field.annotation) not in (list, List):
+            if not isinstance(value, str):
                 continue
             text = value.strip()
+            if get_origin(field.annotation) not in (list, List):
+                if text.startswith("{") and _is_model_field(field.annotation):
+                    data[name] = _json_from_text(text) or value
+                continue
             if text.startswith("["):
-                try:
-                    parsed = json.loads(text)
-                except ValueError:
-                    parsed = None
+                parsed = _json_from_text(text)
                 if isinstance(parsed, list):
                     data[name] = parsed
                     continue
@@ -40,7 +55,7 @@ class AIOutput(BaseModel):
 
 
 class YouTubeLongSEOOutput(AIOutput):
-    title: str = Field(..., description="High-CTR YouTube video title (<= 100 chars, front-loaded primary keyword)")
+    title: str = Field(..., description="YouTube video title (<= 100 chars) that sounds like a person, not a template")
     description: str = Field(
         ...,
         description="YouTube description (<= 5000 UTF-8 bytes) with strong 2-line hook, takeaways, and chronological 00:00 chapters",
@@ -62,7 +77,7 @@ class YouTubeLongSEOOutput(AIOutput):
 
 
 class YouTubeShortsSEOOutput(AIOutput):
-    title: str = Field(..., description="Punchy mobile-friendly YouTube Shorts title (<= 100 chars, ideally <= 65 chars)")
+    title: str = Field(..., description="YouTube Shorts title (<= 100 chars, ideally <= 60) that sounds like a person, not a template")
     description: str = Field(
         ...,
         description="YouTube Shorts description (<= 5000 UTF-8 bytes) with searchable first-line summary, key points, and CTA",
@@ -154,7 +169,7 @@ class XPostSEOOutput(AIOutput):
     hook_rationale: str = Field(..., description="Why this tight framing drives bookmarks and reposts on X")
 
 
-def _require_in_ai_schema(*fields: str):
+def require_in_ai_schema(*fields: str):
     """Mark fields as required in the JSON schema the AI sees, while Python keeps its defaults.
 
     The AI often skips optional fields (the critic left out score_breakdown ~2/3 of the
@@ -185,12 +200,12 @@ class ScoreBreakdown(BaseModel):
     A category the AI left out stays None (missing), never 0: counting it as 0 turned
     a good draft into "42/100 · Hook & title 0/30"."""
 
-    model_config = ConfigDict(json_schema_extra=_require_in_ai_schema(*BREAKDOWN_KEYS))
+    model_config = ConfigDict(json_schema_extra=require_in_ai_schema(*BREAKDOWN_KEYS))
 
     def is_complete(self) -> bool:
         return all(getattr(self, key) is not None for key in BREAKDOWN_KEYS)
 
-    hook_and_title: Optional[int] = Field(None, description="0-30: hook strength & title alignment with the playbook")
+    hook_and_title: Optional[int] = Field(None, description="0-30: would a real person want to click this title / opening line")
     hook_and_title_note: str = Field("", description="One short sentence explaining these points")
     discoverability: Optional[int] = Field(None, description="0-25: keyword integration from ContentBrief & hashtag/tag strategy")
     discoverability_note: str = Field("", description="One short sentence explaining these points")
@@ -206,6 +221,9 @@ class ScoreBreakdown(BaseModel):
         if not isinstance(data, dict):
             return data
         data = dict(data)
+        for value in [data.get(key) for key in BREAKDOWN_KEYS]:
+            if isinstance(value, dict):  # points sent one level too deep: {"formatting": {"formatting": 23, …}}
+                data.update(value)
         for key in BREAKDOWN_KEYS:
             value = data.get(key)
             if isinstance(value, str):
@@ -225,9 +243,25 @@ SCORE_RUBRIC_MAX: Dict[str, int] = {
     "factual_accuracy": 20,
 }
 
+# Every category must reach 90% of its max before the creator sees the draft.
+CATEGORY_PASS_PERCENT = 90
+CATEGORY_MIN_POINTS: Dict[str, int] = {
+    key: math.ceil(max_points * CATEGORY_PASS_PERCENT / 100) for key, max_points in SCORE_RUBRIC_MAX.items()
+}
+
 
 class CriticVerdict(AIOutput):
-    model_config = ConfigDict(json_schema_extra=_require_in_ai_schema("score_breakdown"))
+    model_config = ConfigDict(json_schema_extra=require_in_ai_schema("score_breakdown"))
+
+    @model_validator(mode="before")
+    @classmethod
+    def _total_from_categories(cls, data: Any) -> Any:
+        """The AI sometimes leaves out the total; it's just the sum of the categories."""
+        if isinstance(data, dict) and data.get("seo_score") is None and isinstance(data.get("score_breakdown"), dict):
+            points = ScoreBreakdown.model_validate(data["score_breakdown"])
+            if points.is_complete():
+                return {**data, "seo_score": max(0, min(100, sum(getattr(points, key) for key in BREAKDOWN_KEYS)))}
+        return data
 
     score_breakdown: Optional[ScoreBreakdown] = Field(
         default=None,

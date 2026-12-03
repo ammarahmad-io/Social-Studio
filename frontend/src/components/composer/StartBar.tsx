@@ -11,10 +11,11 @@ import { useStudioStore } from '../../store/useStudioStore';
 
 interface StartBarProps {
   onStart: (forceRefreshPlaybook: boolean) => void;
+  onContinue: () => void;
 }
 
-export function StartBar({ onStart }: StartBarProps) {
-  const { uploadedAssets, specs, selectedPlacements, postType, uploading, pipelineStatus, error, isResuming } =
+export function StartBar({ onStart, onContinue }: StartBarProps) {
+  const { activePostId, canContinue, restoredMediaAssets, uploadedAssets, specs, selectedPlacements, postType, uploading, pipelineStatus, error, isResuming } =
     useStudioStore();
   const [forceRefresh, setForceRefresh] = useState(false);
 
@@ -35,6 +36,10 @@ export function StartBar({ onStart }: StartBarProps) {
   };
   const checklist = getReadinessChecklist(readinessInput);
   const ready = canStartPipeline(readinessInput) && !isResuming;
+  // Only for the job's own media: a newly uploaded file is a new job.
+  const sameMedia =
+    confirmedAssets.length === 0 || confirmedAssets.some((a) => restoredMediaAssets.some((r) => r.id === a.asset_id));
+  const showContinue = canContinue && Boolean(activePostId) && sameMedia && !isRunning;
   const hasPreviousRun = pipelineStatus !== 'idle' && pipelineStatus !== 'running';
 
   return (
@@ -86,22 +91,37 @@ export function StartBar({ onStart }: StartBarProps) {
         </label>
       </div>
 
-      <button
-        type="button"
-        onClick={() => onStart(forceRefresh)}
-        disabled={!ready}
-        className="btn-primary shrink-0 px-6 py-3.5 text-[0.95rem]"
-      >
-        {isRunning ? (
-          <>
-            <LoaderCircle size={18} className="animate-spin" /> Analyzing…
-          </>
-        ) : (
-          <>
-            {hasPreviousRun ? 'Run AI Analysis Again' : 'Start AI Analysis'} <ArrowRight size={18} />
-          </>
+      <div className="flex shrink-0 flex-col gap-2">
+        {showContinue && (
+          <button
+            type="button"
+            onClick={onContinue}
+            disabled={Boolean(error)}
+            className="btn-primary px-6 py-3.5 text-[0.95rem]"
+            title="Finished steps are saved, so only the step that failed runs again"
+          >
+            Continue where it stopped <ArrowRight size={18} />
+          </button>
         )}
-      </button>
+        <button
+          type="button"
+          onClick={() => onStart(forceRefresh)}
+          disabled={!ready}
+          className={showContinue ? 'btn-ghost' : 'btn-primary px-6 py-3.5 text-[0.95rem]'}
+        >
+          {isRunning ? (
+            <>
+              <LoaderCircle size={18} className="animate-spin" /> Analyzing…
+            </>
+          ) : showContinue ? (
+            'Start over'
+          ) : (
+            <>
+              {hasPreviousRun ? 'Run AI Analysis Again' : 'Start AI Analysis'} <ArrowRight size={18} />
+            </>
+          )}
+        </button>
+      </div>
     </section>
   );
 }

@@ -206,6 +206,8 @@ interface StudioState {
   pipelineSteps: Record<PipelineStepKey, PipelineStepState>;
   pipelineMessage: string | null;
   pipelineError: string | null;
+  /** The open job stopped partway and can continue from the step that failed. */
+  canContinue: boolean;
   /** Platforms the last run left out because the media can't be posted there. */
   skippedPlacements: SkippedPlacement[];
   pipelineStartedAt: number | null;
@@ -226,6 +228,7 @@ interface StudioState {
     activeThreadId?: string | null;
     pipelineMessage?: string | null;
     pipelineError?: string | null;
+    canContinue?: boolean;
     regenerationCount?: number;
     pipelineStartedAt?: number | null;
     pipelineFinishedAt?: number | null;
@@ -462,6 +465,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   pipelineSteps: createInitialPipelineSteps(),
   pipelineMessage: null,
   skippedPlacements: [],
+  canContinue: false,
   pipelineError: null,
   pipelineStartedAt: null,
   pipelineFinishedAt: null,
@@ -485,6 +489,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       pipelineSteps: createInitialPipelineSteps(),
       pipelineError: null,
       pipelineMessage: null,
+      canContinue: false,
       skippedPlacements: [],
     }),
 
@@ -635,6 +640,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         pipelineSteps: steps,
         pipelineMessage: data.user_action_required || null,
         pipelineError: null,
+        canContinue: data.can_continue ?? false,
         restoringPostId: null,
       });
       return true;

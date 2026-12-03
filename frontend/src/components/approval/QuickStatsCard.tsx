@@ -1,5 +1,6 @@
 import { AlertCircle, Check, Lightbulb } from 'lucide-react';
 import type { TargetValidationResult } from '../../lib/platformLimits';
+import { CATEGORY_PASS_PERCENT } from '../../lib/scoreRubric';
 import type { SEOTargetResult } from '../../types/media';
 import { ScoreRing } from '../ui/ScoreRing';
 import { ScoreBreakdownSection } from './ScoreBreakdownSection';
@@ -70,7 +71,7 @@ export function QuickStatsCard({ target, validation }: QuickStatsCardProps) {
 
       {target && !target.passed && (
         <p className="mt-4 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-[11px] leading-snug text-amber-100">
-          Below the 80 quality bar even after automatic rewrites. This is the best version found. Use{' '}
+          Not every category reached {CATEGORY_PASS_PERCENT}%, even after automatic rewrites. This is the best version found. Use{' '}
           <b>Regenerate</b> with specific feedback below, or edit it yourself.
         </p>
       )}

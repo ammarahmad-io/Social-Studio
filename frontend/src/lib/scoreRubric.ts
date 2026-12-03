@@ -6,7 +6,7 @@ export const SCORE_RUBRIC: { key: ScoreBreakdownKey; label: string; max: number;
     key: 'hook_and_title',
     label: 'Hook & title',
     max: 30,
-    asks: 'Is the title and opening line strong, and does it follow the researched title formulas?',
+    asks: 'Does the title sound human, say something specific to this video, and make people want to click?',
   },
   {
     key: 'discoverability',
@@ -30,4 +30,5 @@ export const SCORE_RUBRIC: { key: ScoreBreakdownKey; label: string; max: number;
 
 /** Score is limited to this when the draft breaks a hard platform rule. */
 export const VIOLATION_SCORE_CAP = 65;
-export const PASS_SCORE = 80;
+/** Every category must reach this % of its max. Must match CATEGORY_PASS_PERCENT in backend/app/specs/outputs.py. */
+export const CATEGORY_PASS_PERCENT = 90;

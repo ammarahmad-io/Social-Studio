@@ -42,7 +42,7 @@ describe('StartBar', () => {
       selectedPlacements: ['youtube_shorts', 'instagram_reels'],
       postType: 'short_video',
     });
-    render(<StartBar onStart={() => {}} />);
+    render(<StartBar onStart={() => {}} onContinue={() => {}} />);
     expect(screen.getByText(/will be skipped/i)).toBeTruthy();
     expect(screen.getByText(WEBM_ISSUE)).toBeTruthy();
     expect(screen.getByText('1 platform selected')).toBeTruthy();
@@ -54,7 +54,7 @@ describe('StartBar', () => {
       selectedPlacements: ['instagram_reels'],
       postType: 'short_video',
     });
-    render(<StartBar onStart={() => {}} />);
+    render(<StartBar onStart={() => {}} onContinue={() => {}} />);
     expect(screen.getByText(/doesn't fit the selected platforms/i)).toBeTruthy();
     expect((screen.getByRole('button', { name: /start ai analysis/i }) as HTMLButtonElement).disabled).toBe(true);
   });

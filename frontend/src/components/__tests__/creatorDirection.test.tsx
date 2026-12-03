@@ -45,13 +45,13 @@ describe('Composer notes hint', () => {
 });
 
 describe('Quick Stats: below the quality bar', () => {
-  it('says clearly when even the best version did not reach 80', () => {
+  it('says clearly when even the best version did not reach 90% everywhere', () => {
     render(<QuickStatsCard validation={OK} target={{ ...target(null), seo_score: 74, passed: false }} />);
-    expect(screen.getByText(/below the 80 quality bar/i)).toBeTruthy();
+    expect(screen.getByText(/not every category reached 90%/i)).toBeTruthy();
   });
 
   it('shows nothing extra when it passed', () => {
     render(<QuickStatsCard validation={OK} target={target(null)} />);
-    expect(screen.queryByText(/below the 80 quality bar/i)).toBeNull();
+    expect(screen.queryByText(/not every category reached 90%/i)).toBeNull();
   });
 });

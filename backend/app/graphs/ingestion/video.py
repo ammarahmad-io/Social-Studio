@@ -17,7 +17,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 
 from app.config import settings
-from app.graphs.state import VideoGateOutput, VideoIngestionState
+from app.graphs.state import ContentBrief, VideoGateOutput, VideoIngestionState
 from app.services.llm import invoke_structured_with_telemetry
 from app.services.transcriber import extract_audio_tracks, transcribe_chunks_groq
 
@@ -35,13 +35,12 @@ Evaluate the transcript and return a structured VideoGateOutput:
 1. verdict = "good":
    - Choose this whenever the video's topic, message, and main points are understandable.
    - Hinglish / Urdu-English transcripts may mix Roman Hindi/Urdu and English or contain minor phonetic quirks — as long as the creator's message is clear, mark verdict="good" and populate the complete `content_brief`.
-   - Silently correct obvious speech-to-text homophones when the surrounding context makes the brand, tool, or technical term unmistakable (e.g., "cloud desktop app" -> "Claude desktop app").
+   - Silently correct obvious speech-to-text homophones when the surrounding context makes the brand, tool, or technical term unmistakable (e.g., "cloud desktop app" -> "Claude desktop app"). Do NOT copy the transcript into your answer.
    - In `content_brief`:
      * `core_thesis`: 2-3 clear sentences summarizing what the video is about.
      * `detected_hooks`: opening spoken hook(s) and key retention hooks.
      * `key_points`: 3-7 concrete takeaways.
      * `chapters`: for videos >= 60 seconds, include chronological chapter beats starting at "00:00" (`start_sec=0.0`) and staying strictly within `duration_sec`. For short clips (< 60s), `chapters` may be empty or contain 2-3 beats.
-     * `transcript_text`: cleaned, readable version of the transcript.
      * `candidate_keywords`: 5-10 high-intent search/topic keywords.
 2. verdict = "bad_transcript":
    - Choose this ONLY if the transcript is severely garbled, unintelligible gibberish, or obviously mistranscribed speech that requires re-transcription with a heavier ASR model.
@@ -189,14 +188,14 @@ def analyze_transcript_node(state: VideoIngestionState) -> Dict[str, Any]:
 
     brief_dict: Optional[Dict[str, Any]] = None
     if gate_output.verdict == "good" and gate_output.content_brief is not None:
-        brief = gate_output.content_brief
-        if brief.duration_sec is None:
-            brief.duration_sec = duration_sec
-        if brief.aspect_ratio is None:
-            brief.aspect_ratio = aspect_ratio
-        if not brief.transcript_text:
-            brief.transcript_text = raw_transcript
-        brief_dict = brief.model_dump()
+        brief_dict = ContentBrief.model_validate(
+            {
+                **gate_output.content_brief.model_dump(),
+                "transcript_text": raw_transcript,
+                "duration_sec": duration_sec,
+                "aspect_ratio": aspect_ratio,
+            }
+        ).model_dump()
 
     user_action = NO_SPEECH_USER_PROMPT if gate_output.verdict == "no_speech" else None
     return {

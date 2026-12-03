@@ -48,11 +48,11 @@ jobs:
           from app.services import storage as st
           from app.services.preflight import PreflightError, run_preflight
 
-          # 1. Verify SQLAlchemy mappers & 7 tables
+          # 1. Verify SQLAlchemy mappers & 8 tables
           configure_mappers()
           tables = sorted(Base.metadata.tables.keys())
-          assert tables == ['media_assets', 'post_targets', 'posts', 'search_settings', 'seo_playbook_cache', 'social_accounts', 'storage_settings'], tables
-          print('Verified 7 ORM tables:', tables)
+          assert tables == ['competitor_channels', 'media_assets', 'post_targets', 'posts', 'search_settings', 'seo_playbook_cache', 'social_accounts', 'storage_settings'], tables
+          print('Verified 8 ORM tables:', tables)
 
           # 2. Verify Platform Specs Registry
           specs = get_all_platform_specs()

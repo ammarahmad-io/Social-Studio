@@ -87,8 +87,9 @@ def test_critic_judges_the_description_as_published_with_hashtags(monkeypatch: p
 def test_the_loop_tries_up_to_the_configured_number_of_rewrites(monkeypatch: pytest.MonkeyPatch) -> None:
     out = _run(monkeypatch, title="Claude Apps Are Here", score=60)
 
-    assert settings.SEO_MAX_REVISIONS == 4
-    assert out["_seen"]["writer_calls"] == settings.SEO_MAX_REVISIONS + 1
+    limit = settings.SEO_MAX_REVISIONS
+    assert limit == 6
+    assert out["_seen"]["writer_calls"] == limit + 1
     assert out["passed"] is False
 
 
@@ -96,4 +97,4 @@ def test_stops_as_soon_as_a_draft_passes(monkeypatch: pytest.MonkeyPatch) -> Non
     out = _run(monkeypatch, title="Claude Apps Are Here", score=90)
 
     assert out["_seen"]["writer_calls"] == 1
-    assert st.PASS_SCORE == 80
+    assert st.PASS_SCORE == 90

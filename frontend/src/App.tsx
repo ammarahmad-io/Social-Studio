@@ -46,7 +46,7 @@ function BackendOfflineBanner({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-function ComposerPage({ onStart }: { onStart: (force: boolean) => void }) {
+function ComposerPage({ onStart, onContinue }: { onStart: (force: boolean) => void; onContinue: () => void }) {
   const setWorkspaceView = useStudioStore((s) => s.setWorkspaceView);
   return (
     <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
@@ -62,7 +62,7 @@ function ComposerPage({ onStart }: { onStart: (force: boolean) => void }) {
         </div>
         <UploadZone />
         <DetailsCard />
-        <StartBar onStart={onStart} />
+        <StartBar onStart={onStart} onContinue={onContinue} />
         <div className="xl:hidden">
           <PipelineRunnerPanel />
         </div>
@@ -95,7 +95,7 @@ export function App() {
     setWorkspaceView,
   } = useStudioStore();
 
-  const { runPipeline } = usePipelineRun();
+  const { runPipeline, continueRun } = usePipelineRun();
   useFreshComposerAfterFinish();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
@@ -209,7 +209,7 @@ export function App() {
       page = <SearchSettingsPage />;
       break;
     default:
-      page = <ComposerPage onStart={(force) => void runPipeline(force)} />;
+      page = <ComposerPage onStart={(force) => void runPipeline(force)} onContinue={continueRun} />;
   }
 
   return (

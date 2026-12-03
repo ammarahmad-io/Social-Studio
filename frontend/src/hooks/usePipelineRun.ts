@@ -27,6 +27,8 @@ function pickAssetsForRun(postType: PostType, confirmed: MediaAssetItem[]): Medi
   return vids.length > 0 ? [vids[0]] : [confirmed[0]];
 }
 
+const finish = () => useStudioStore.getState().setPipelineMeta({ pipelineFinishedAt: Date.now() });
+
 /**
  * Starts the unified LangGraph pipeline and listens to its SSE stream.
  * Lives at the App level so switching between Composer and Approval Studio
@@ -41,6 +43,173 @@ export function usePipelineRun() {
       eventSourceRef.current = null;
     };
   }, []);
+
+  const listen = useCallback((postId: string, threadId: string | null) => {
+    const es = new EventSource(`${API_BASE}/api/pipeline/${postId}/stream`);
+    eventSourceRef.current = es;
+    const closeStream = () => {
+      es.close();
+      if (eventSourceRef.current === es) eventSourceRef.current = null;
+    };
+
+    es.addEventListener('progress', (evt) => {
+      try {
+        const data = JSON.parse((evt as MessageEvent).data) as {
+          step?: string;
+          status?: PipelineStepStatus;
+          message?: string;
+        };
+        const stepKey = data.step as PipelineStepKey | undefined;
+        if (stepKey && STEP_KEYS.includes(stepKey)) {
+          useStudioStore.getState().updatePipelineStep(stepKey, {
+            status: data.status || 'running',
+            message: data.message || '',
+          });
+        }
+      } catch {
+        /* ignore malformed frame */
+      }
+    });
+
+    es.addEventListener('node_update', (evt) => {
+      try {
+        const data = JSON.parse((evt as MessageEvent).data) as {
+          post_id?: string;
+          node?: string;
+          content_brief?: ContentBrief | null;
+          research_context?: ResearchContext | null;
+          telemetry?: ResearchTelemetry | null;
+          targets?: Record<string, SEOTargetResult>;
+        };
+        const st = useStudioStore.getState();
+        if (data.node === 'ingest_node' && data.content_brief) {
+          st.setActiveIngestion(data.post_id || postId, data.content_brief);
+          st.updatePipelineStep('ingesting', {
+            status: 'completed',
+            message: `Understood your content (${data.content_brief.niche_category || 'ready'})`,
+          });
+        } else if (data.node === 'research_node' && data.research_context) {
+          st.setLatestResearch(data.research_context, data.telemetry ?? null);
+          st.updatePipelineStep('researching', {
+            status: 'completed',
+            message: data.telemetry?.cache_hit
+              ? 'Reused this week’s research (0 credits)'
+              : `Fresh research ready (${data.telemetry?.search_provider_used || 'live'})`,
+          });
+        } else if (data.node === 'strategy_node' && data.targets) {
+          st.setPipelineTargets(data.targets);
+          st.updatePipelineStep('generating_seo', {
+            status: 'completed',
+            message: `${Object.keys(data.targets).length} platform package(s) written & scored`,
+          });
+        }
+      } catch {
+        /* ignore malformed frame */
+      }
+    });
+
+    es.addEventListener('interrupt', (evt) => {
+      try {
+        const data = JSON.parse((evt as MessageEvent).data) as {
+          post_id?: string;
+          thread_id?: string;
+          interrupt_payload?: {
+            targets?: Record<string, SEOTargetResult>;
+            content_brief?: ContentBrief | null;
+            research_context?: ResearchContext | null;
+            regeneration_count?: number;
+          };
+        };
+        const st = useStudioStore.getState();
+        const payload = data.interrupt_payload;
+        if (payload?.content_brief) {
+          st.setActiveIngestion(data.post_id || postId, payload.content_brief);
+        }
+        if (payload?.research_context) st.setLatestResearch(payload.research_context);
+        if (payload?.targets) st.setPipelineTargets(payload.targets);
+        st.updatePipelineStep('human_approval', {
+          status: 'awaiting',
+          message: 'Ready for your review',
+        });
+        st.setPipelineMeta({
+          activeThreadId: data.thread_id || threadId,
+          regenerationCount: payload?.regeneration_count ?? 0,
+        });
+        st.setPipelineStatus('awaiting_approval');
+        st.setWorkspaceView('approval');
+        void st.fetchRecentPosts();
+      } finally {
+        finish();
+        closeStream();
+      }
+    });
+
+    es.addEventListener('complete', (evt) => {
+      try {
+        const data = JSON.parse((evt as MessageEvent).data) as {
+          final_status?: string;
+          pipeline_halted?: boolean;
+          user_action_required?: string | null;
+        };
+        const st = useStudioStore.getState();
+        if (data.pipeline_halted || data.final_status === 'needs_user_note') {
+          st.setPipelineStatus('halted');
+          st.setPipelineMeta({
+            pipelineMessage:
+              data.user_action_required ||
+              'The AI needs a little more context. Add a note for the AI and run again.',
+          });
+          st.updatePipelineStep('ingesting', {
+            status: 'halted',
+            message: data.user_action_required || 'Needs a note from you',
+          });
+        } else if (data.final_status === 'approved') {
+          st.setPipelineStatus('approved');
+        } else {
+          st.setPipelineStatus('idle');
+        }
+        void st.fetchRecentPosts();
+      } finally {
+        finish();
+        closeStream();
+      }
+    });
+
+    es.addEventListener('error', (evt) => {
+      const msgEvt = evt as MessageEvent;
+      let errText = 'Lost connection to the pipeline stream.';
+      if (typeof msgEvt.data === 'string' && msgEvt.data) {
+        try {
+          const parsed = JSON.parse(msgEvt.data) as { message?: string };
+          if (parsed.message) errText = parsed.message;
+        } catch {
+          errText = msgEvt.data;
+        }
+      }
+      const st = useStudioStore.getState();
+      useStudioStore.setState({ pipelineSteps: failRunningSteps(st.pipelineSteps) });
+      st.setPipelineStatus('error');
+      st.setPipelineMeta({ pipelineError: errText, canContinue: true });
+      finish();
+      closeStream();
+    });
+  }, []);
+
+  /** Pick up a failed job at the step that failed. Finished steps are saved on the server. */
+  const continueRun = useCallback(() => {
+    const st = useStudioStore.getState();
+    if (!st.activePostId) return;
+    const step = STEP_KEYS.find((key) => !['completed', 'skipped'].includes(st.pipelineSteps[key].status));
+    if (step) st.updatePipelineStep(step, { status: 'running', message: 'Continuing…' });
+    st.setPipelineStatus('running');
+    st.setPipelineMeta({
+      pipelineError: null,
+      canContinue: false,
+      pipelineStartedAt: Date.now(),
+      pipelineFinishedAt: null,
+    });
+    listen(st.activePostId, st.activeThreadId);
+  }, [listen]);
 
   const runPipeline = useCallback(async (forceRefreshPlaybook: boolean) => {
     const store = useStudioStore.getState();
@@ -72,9 +241,6 @@ export function usePipelineRun() {
       });
       return;
     }
-
-    const finish = () =>
-      useStudioStore.getState().setPipelineMeta({ pipelineFinishedAt: Date.now() });
 
     eventSourceRef.current?.close();
     eventSourceRef.current = null;
@@ -133,154 +299,7 @@ export function usePipelineRun() {
         })),
       );
 
-      const es = new EventSource(`${API_BASE}/api/pipeline/${startRes.post_id}/stream`);
-      eventSourceRef.current = es;
-      const closeStream = () => {
-        es.close();
-        if (eventSourceRef.current === es) eventSourceRef.current = null;
-      };
-
-      es.addEventListener('progress', (evt) => {
-        try {
-          const data = JSON.parse((evt as MessageEvent).data) as {
-            step?: string;
-            status?: PipelineStepStatus;
-            message?: string;
-          };
-          const stepKey = data.step as PipelineStepKey | undefined;
-          if (stepKey && STEP_KEYS.includes(stepKey)) {
-            useStudioStore.getState().updatePipelineStep(stepKey, {
-              status: data.status || 'running',
-              message: data.message || '',
-            });
-          }
-        } catch {
-          /* ignore malformed frame */
-        }
-      });
-
-      es.addEventListener('node_update', (evt) => {
-        try {
-          const data = JSON.parse((evt as MessageEvent).data) as {
-            post_id?: string;
-            node?: string;
-            content_brief?: ContentBrief | null;
-            research_context?: ResearchContext | null;
-            telemetry?: ResearchTelemetry | null;
-            targets?: Record<string, SEOTargetResult>;
-          };
-          const st = useStudioStore.getState();
-          if (data.node === 'ingest_node' && data.content_brief) {
-            st.setActiveIngestion(data.post_id || startRes.post_id, data.content_brief);
-            st.updatePipelineStep('ingesting', {
-              status: 'completed',
-              message: `Understood your content (${data.content_brief.niche_category || 'ready'})`,
-            });
-          } else if (data.node === 'research_node' && data.research_context) {
-            st.setLatestResearch(data.research_context, data.telemetry ?? null);
-            st.updatePipelineStep('researching', {
-              status: 'completed',
-              message: data.telemetry?.cache_hit
-                ? 'Reused this week’s research (0 credits)'
-                : `Fresh research ready (${data.telemetry?.search_provider_used || 'live'})`,
-            });
-          } else if (data.node === 'strategy_node' && data.targets) {
-            st.setPipelineTargets(data.targets);
-            st.updatePipelineStep('generating_seo', {
-              status: 'completed',
-              message: `${Object.keys(data.targets).length} platform package(s) written & scored`,
-            });
-          }
-        } catch {
-          /* ignore malformed frame */
-        }
-      });
-
-      es.addEventListener('interrupt', (evt) => {
-        try {
-          const data = JSON.parse((evt as MessageEvent).data) as {
-            post_id?: string;
-            thread_id?: string;
-            interrupt_payload?: {
-              targets?: Record<string, SEOTargetResult>;
-              content_brief?: ContentBrief | null;
-              research_context?: ResearchContext | null;
-              regeneration_count?: number;
-            };
-          };
-          const st = useStudioStore.getState();
-          const payload = data.interrupt_payload;
-          if (payload?.content_brief) {
-            st.setActiveIngestion(data.post_id || startRes.post_id, payload.content_brief);
-          }
-          if (payload?.research_context) st.setLatestResearch(payload.research_context);
-          if (payload?.targets) st.setPipelineTargets(payload.targets);
-          st.updatePipelineStep('human_approval', {
-            status: 'awaiting',
-            message: 'Ready for your review',
-          });
-          st.setPipelineMeta({
-            activeThreadId: data.thread_id || startRes.thread_id,
-            regenerationCount: payload?.regeneration_count ?? 0,
-          });
-          st.setPipelineStatus('awaiting_approval');
-          st.setWorkspaceView('approval');
-          void st.fetchRecentPosts();
-        } finally {
-          finish();
-          closeStream();
-        }
-      });
-
-      es.addEventListener('complete', (evt) => {
-        try {
-          const data = JSON.parse((evt as MessageEvent).data) as {
-            final_status?: string;
-            pipeline_halted?: boolean;
-            user_action_required?: string | null;
-          };
-          const st = useStudioStore.getState();
-          if (data.pipeline_halted || data.final_status === 'needs_user_note') {
-            st.setPipelineStatus('halted');
-            st.setPipelineMeta({
-              pipelineMessage:
-                data.user_action_required ||
-                'The AI needs a little more context. Add a note for the AI and run again.',
-            });
-            st.updatePipelineStep('ingesting', {
-              status: 'halted',
-              message: data.user_action_required || 'Needs a note from you',
-            });
-          } else if (data.final_status === 'approved') {
-            st.setPipelineStatus('approved');
-          } else {
-            st.setPipelineStatus('idle');
-          }
-          void st.fetchRecentPosts();
-        } finally {
-          finish();
-          closeStream();
-        }
-      });
-
-      es.addEventListener('error', (evt) => {
-        const msgEvt = evt as MessageEvent;
-        let errText = 'Lost connection to the pipeline stream.';
-        if (typeof msgEvt.data === 'string' && msgEvt.data) {
-          try {
-            const parsed = JSON.parse(msgEvt.data) as { message?: string };
-            if (parsed.message) errText = parsed.message;
-          } catch {
-            errText = msgEvt.data;
-          }
-        }
-        const st = useStudioStore.getState();
-        useStudioStore.setState({ pipelineSteps: failRunningSteps(st.pipelineSteps) });
-        st.setPipelineStatus('error');
-        st.setPipelineMeta({ pipelineError: errText });
-        finish();
-        closeStream();
-      });
+      listen(startRes.post_id, startRes.thread_id);
     } catch (err) {
       const st = useStudioStore.getState();
       useStudioStore.setState({ pipelineSteps: failRunningSteps(st.pipelineSteps) });
@@ -290,9 +309,9 @@ export function usePipelineRun() {
       });
       finish();
     }
-  }, []);
+  }, [listen]);
 
-  return { runPipeline };
+  return { runPipeline, continueRun };
 }
 
 export default usePipelineRun;

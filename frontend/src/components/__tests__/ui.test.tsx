@@ -62,7 +62,7 @@ describe('PlatformPicker', () => {
 describe('StartBar', () => {
   it('stays disabled until media is uploaded', () => {
     resetStore({ selectedPlacements: ['youtube_shorts'], uploadedAssets: [] });
-    render(<StartBar onStart={vi.fn()} />);
+    render(<StartBar onStart={vi.fn()} onContinue={() => {}} />);
     const btn = screen.getByRole('button', { name: /start ai analysis/i });
     expect(btn.hasAttribute('disabled')).toBe(true);
     expect(screen.getByText('Upload a video or images')).toBeTruthy();
@@ -71,7 +71,7 @@ describe('StartBar', () => {
   it('starts the pipeline once ready', () => {
     const onStart = vi.fn();
     resetStore({ selectedPlacements: ['youtube_shorts'], uploadedAssets: [makeAsset()] });
-    render(<StartBar onStart={onStart} />);
+    render(<StartBar onStart={onStart} onContinue={() => {}} />);
     const btn = screen.getByRole('button', { name: /start ai analysis/i });
     expect(btn.hasAttribute('disabled')).toBe(false);
     fireEvent.click(btn);

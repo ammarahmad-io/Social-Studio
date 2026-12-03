@@ -9,15 +9,16 @@ Layer 3: Automatic provider failover to Groq (llama-3.3-70b-versatile) via .with
 import logging
 import re
 import time
-from typing import Any, Dict, List, Optional, Tuple, Type, TypeVar
+from typing import Any, Callable, Dict, List, Optional, Tuple, Type, TypeVar
 
 import groq
 import openai
+from langchain_core.exceptions import OutputParserException
 from langchain_core.rate_limiters import InMemoryRateLimiter
 from langchain_core.runnables import Runnable
 from langchain_groq import ChatGroq
 from langchain_openai import ChatOpenAI
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.config import settings
 
@@ -91,6 +92,37 @@ def _invoke_with_rate_limit_wait(runnable: Runnable, messages: List[Any], label:
             )
             time.sleep(wait_sec)
     raise RuntimeError("unreachable")  # pragma: no cover
+
+
+def _invoke_validated(schema: Type[T], call: Callable[[], Any], label: str) -> T:
+    """Run an AI call and validate its answer, asking once more if the answer is badly formatted.
+
+    The same prompt usually comes back well formed the second time, so one broken answer must
+    not fail the run.
+    """
+    for attempt in (1, 2):
+        try:
+            result = call()
+            return result if isinstance(result, schema) else schema.model_validate(result)
+        except (ValidationError, OutputParserException, groq.BadRequestError) as exc:
+            # Groq reports its own model's broken JSON as a 400 "tool_use_failed".
+            broken_answer = not isinstance(exc, groq.BadRequestError) or "tool_use_failed" in str(exc)
+            if attempt == 2 or not broken_answer:
+                raise
+            logger.warning("%s sent a badly formatted answer (%s); asking again.", label, str(exc)[:240])
+    raise RuntimeError("unreachable")  # pragma: no cover
+
+
+def _retry_primary(schema: Type[T], primary: Optional[Runnable], messages: List[Any], backup_error: Exception) -> T:
+    """The backup failed too (e.g. the request is over Groq's free size limit). The main AI's problem is
+    usually temporary, so try it once more before failing the whole run."""
+    if primary is None:
+        raise backup_error
+    logger.warning("Groq fallback failed (%s); trying Agnes again.", str(backup_error)[:240])
+    try:
+        return _invoke_validated(schema, lambda: primary.invoke(messages), "Agnes")
+    except Exception:  # noqa: BLE001
+        raise backup_error from None
 
 
 def build_agnes_structured_runnable(
@@ -183,9 +215,7 @@ def invoke_structured_with_telemetry(
 
     if primary_runnable is not None:
         try:
-            result = primary_runnable.invoke(messages)
-            if not isinstance(result, schema):
-                result = schema.model_validate(result)
+            result = _invoke_validated(schema, lambda: primary_runnable.invoke(messages), "Agnes")
             latency_ms = int((time.perf_counter() - start) * 1000)
             return result, {
                 "llm_provider": "agnes",
@@ -200,9 +230,19 @@ def invoke_structured_with_telemetry(
 
     # Layer 3 Failover: Groq (llama-3.3-70b-versatile)
     fallback_runnable = fallback_override or build_groq_structured_runnable(schema, **temp_kw)
-    result = _invoke_with_rate_limit_wait(fallback_runnable, messages, "Groq text fallback")
-    if not isinstance(result, schema):
-        result = schema.model_validate(result)
+    try:
+        result = _invoke_validated(
+            schema, lambda: _invoke_with_rate_limit_wait(fallback_runnable, messages, "Groq text fallback"), "Groq"
+        )
+    except Exception as exc:  # noqa: BLE001
+        result = _retry_primary(schema, primary_runnable, messages, exc)
+        return result, {
+            "llm_provider": "agnes",
+            "llm_model": settings.AGNES_MODEL,
+            "fallback_triggered": False,
+            "fallback_reason": fallback_reason,
+            "latency_ms": int((time.perf_counter() - start) * 1000),
+        }
     latency_ms = int((time.perf_counter() - start) * 1000)
     return result, {
         "llm_provider": "groq_fallback",
@@ -284,9 +324,7 @@ def invoke_vision_structured_with_telemetry(
 
     if primary_runnable is not None:
         try:
-            result = primary_runnable.invoke(messages)
-            if not isinstance(result, schema):
-                result = schema.model_validate(result)
+            result = _invoke_validated(schema, lambda: primary_runnable.invoke(messages), "Agnes")
             latency_ms = int((time.perf_counter() - start) * 1000)
             return result, {
                 "llm_provider": "agnes",
@@ -300,9 +338,19 @@ def invoke_vision_structured_with_telemetry(
             logger.warning("Agnes Vision LLM failed (%s); failing over to Groq Vision.", fallback_reason)
 
     fallback_runnable = fallback_override or build_groq_vision_structured_runnable(schema)
-    result = _invoke_with_rate_limit_wait(fallback_runnable, messages, "Groq vision fallback")
-    if not isinstance(result, schema):
-        result = schema.model_validate(result)
+    try:
+        result = _invoke_validated(
+            schema, lambda: _invoke_with_rate_limit_wait(fallback_runnable, messages, "Groq vision fallback"), "Groq"
+        )
+    except Exception as exc:  # noqa: BLE001
+        result = _retry_primary(schema, primary_runnable, messages, exc)
+        return result, {
+            "llm_provider": "agnes",
+            "llm_model": settings.AGNES_VISION_MODEL,
+            "fallback_triggered": False,
+            "fallback_reason": fallback_reason,
+            "latency_ms": int((time.perf_counter() - start) * 1000),
+        }
     latency_ms = int((time.perf_counter() - start) * 1000)
     return result, {
         "llm_provider": "groq_fallback",

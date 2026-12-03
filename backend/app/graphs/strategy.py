@@ -20,7 +20,10 @@ from app.config import settings
 from app.services.llm import invoke_structured_with_telemetry
 from app.services.competitor_insights import playbook_lines
 from app.services.creator_direction import extract_requested_title, normalize_title
+from app.services.title_writer import write_title
 from app.specs.outputs import (
+    CATEGORY_MIN_POINTS,
+    CATEGORY_PASS_PERCENT,
     SCORE_RUBRIC_MAX,
     CriticVerdict,
     get_output_schema_for_spec,
@@ -35,12 +38,12 @@ _TITLE_WORD_RE = re.compile(r"\btitles?\b")
 _KEEP_TITLE_RE = re.compile(r"\b(keep|same|don'?t change|do not change|leave)\b[^.]{0,25}\btitle")
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _PLACEHOLDER_RE = re.compile(r"\[(?:link|url|insert[^\]]*|your [^\]]*)\]", re.IGNORECASE)
-CREATOR_DIRECTION_SCORE_CAP = 75  # below the 80 pass mark, so ignoring the creator triggers a rewrite
-PASS_SCORE = 80
+CREATOR_DIRECTION_SCORE_CAP = 75  # below the pass mark, so ignoring the creator triggers a rewrite
+PASS_SCORE = CATEGORY_PASS_PERCENT  # used on the total only when the AI gave no per-category points
 CRITIC_GRADES = 2  # each draft is graded twice…
-CRITIC_DISAGREEMENT_POINTS = 8  # …and a third time if the two grades differ by more than this
+CRITIC_DISAGREEMENT_POINTS = 8  # …and a third time if the two grades differ by more than this, or on which categories pass
 CRITIC_INCOMPLETE_RETRIES = 2  # re-ask when the AI leaves categories out of its breakdown
-CRITIC_TRANSCRIPT_CHARS = 8000  # transcript shown to the critic as ground truth (~2k tokens)
+CRITIC_TRANSCRIPT_CHARS = 60000  # about an hour of speech; cut shorter, real details looked invented
 YT_MIN_CHAPTERS = 3
 YT_MIN_CHAPTER_SEC = 10
 
@@ -67,6 +70,10 @@ class SEOStrategyState(TypedDict, total=False):
     follows_creator_direction: Optional[bool]
     passed: bool
     best_attempt: Optional[Dict[str, Any]]  # best draft of the rewrite loop (returned at the end)
+    rewrite_categories: List[str]  # only these weak categories get rewritten; empty = rewrite everything
+    tried_hooks: List[str]  # titles / opening lines already tried, so a rewrite doesn't repeat them
+    recent_titles: List[str]  # the creator's latest titles on other posts, so this one isn't built the same way
+    content_style: Optional[str]  # "creative" or "practical" (decided by the title step)
     previous_version: Optional[Dict[str, Any]]  # Regenerate: the draft the creator gave feedback on
     regeneration_feedback: Optional[str]
     editor_fields: Dict[str, Any]
@@ -298,15 +305,19 @@ CREATOR DIRECTION COMES FIRST (when `user_instructions` are provided):
 
 STRICT CONTENT vs. PACKAGING BOUNDARY (NON-NEGOTIABLE):
 - WHAT YOU SAY (Facts, claims, product names, features, numbers, stories): Must come 100% from `ContentBrief` and `user_instructions`. NEVER invent or import external facts, benchmarks, prices, or features that are not in the media or user instructions.
-- HOW YOU PACKAGE IT (Title structure, first-line hook layout, description formatting, hashtag count/style, CTA format): Follow the Stage 3A SEO & Packaging Playbook (`ResearchContext` fields: `title_formulas`, `description_structure`, `hashtag_and_tag_strategy`, `hook_and_cta_patterns`, `competitor_structural_takeaways`, `competitor_channel_patterns`) and strictly avoid everything listed in `things_to_avoid`.
+- HOW YOU PACKAGE IT (description formatting, hashtag count/style, CTA format): Follow the Stage 3A SEO & Packaging Playbook (`ResearchContext` fields: `description_structure`, `hashtag_and_tag_strategy`, `hook_and_cta_patterns`, `competitor_structural_takeaways`, `competitor_channel_patterns`) and strictly avoid everything listed in `things_to_avoid`.
 - `competitor_channel_patterns` come from the creator's saved competitor channels and are backed by real view data: prefer them when they fit this post. Their example titles show STRUCTURE only: never copy their words, topics, claims or numbers.
 
 Packaging & Copywriting Rules:
 - Focus 100% on post-upload copy, titles, descriptions, hooks, discoverability, and CTA packaging.
-- Write like a real human creator; NEVER copy internal `ContentBrief` metadata labels (such as `target_audience`, `niche_category`, or `tone`) verbatim into the title, description, or caption (e.g., never write "This breakdown is for AI tool users, developers, and tech-savvy pros...").
+- `transcript_text` is automatic speech recognition and can misspell names (e.g. "cloud" for "Claude"). Spell names as `core_thesis` and `key_points` do.
+- Write like a real human creator talking to their viewers: plain words, specific details from the video, natural sentences. No hype, no report headings, no stock phrases ("dive into", "in today's world", "here's what", "game-changer", "whether you're… or…", "isn't just X, it's Y").
+- `title_formulas` are background only. Never fill in a template for a title or opening line.
+- NEVER copy internal `ContentBrief` metadata labels (such as `target_audience`, `niche_category`, or `tone`) verbatim into the title, description, or caption (e.g., never write "This breakdown is for AI tool users, developers, and tech-savvy pros...").
 - Match hashtag intent strictly to the actual format of the media (e.g., only use `#AITutorial`, `#Tutorial`, or `#HowTo` when the media actually walks through a step-by-step tutorial, never on a short feature announcement or hot take).
 - Honor the creator's `user_instructions` (promo codes, links, tone, mentions) if provided.
-- Titles: put the hook and main keyword in the first 60 characters (phones cut titles off there) and aim for 70 characters or fewer, unless the creator asked for an exact title.
+- If a TITLE or OPENING LINE is already chosen in the request, use it word for word and make everything else fit it. Otherwise write a title a person would say out loud, true and specific to this video, 60 characters or fewer (phones cut titles off there), unless the creator asked for an exact title.
+- When the playbook gives a length target (e.g. "~300 characters before truncation") or a hashtag count, stay within it. Cut words, don't add them.
 - Do not start the description by repeating the title. The first line must add something new (the payoff or a key detail) while including the main keyword.
 - Put hashtags in the `hashtags` field only: they are appended to the end of the description/caption automatically when posting, so don't repeat them inside the text.
 - Match the requested language (`english`, `hinglish` natural Roman Hindi-English mix, or `auto` matching the brief).
@@ -323,24 +334,29 @@ Today's date is {today} (UTC).
 
 STRICT CONTENT vs. PACKAGING BOUNDARY (ENFORCE STRICTLY):
 - WHAT IS SAID (Facts, claims, product names, features, numbers, stories): Must come 100% from `ContentBrief` and `user_instructions`. Penalize heavily any claim, feature, metric, or promise not supported by `ContentBrief` or `user_instructions`.
-- HOW IT IS PACKAGED (Title structure, first-line hook layout, description formatting, hashtag count/style, CTA format): Must follow the Stage 3A SEO & Packaging Playbook (`title_formulas`, `description_structure`, `hashtag_and_tag_strategy`, `hook_and_cta_patterns`) and avoid everything in `things_to_avoid`. Penalize any violation of the packaging guidelines (e.g., hashtag stuffing when the playbook recommends 1-3 focused hashtags, buried hooks, or clickbait mismatches).
+- HOW IT IS PACKAGED (description formatting, hashtag count/style, CTA format): Must follow the Stage 3A SEO & Packaging Playbook (`description_structure`, `hashtag_and_tag_strategy`, `hook_and_cta_patterns`) and avoid everything in `things_to_avoid`. Penalize any violation of the packaging guidelines (e.g., hashtag stuffing when the playbook recommends 1-3 focused hashtags, buried hooks, or clickbait mismatches).
 
 Score the generated {spec.label} SEO draft on a 0-100 rubric:
-- Hook strength & title/packaging alignment with SEO & Packaging Playbook (30 pts)
+- Hook & title: would a real person want to click it (30 pts)
 - Search discoverability, keyword integration from ContentBrief, & hashtag/tag strategy adherence (25 pts)
 - Platform-native formatting, description structure, & avoidance of `things_to_avoid` (25 pts)
 - Strict factual grounding in ContentBrief + user_instructions (zero invented claims) (20 pts)
 
 SCORING ANCHORS (use them so the same draft always gets the same points):
-- hook_and_title: 27-30 = specific, main keyword in the first ~40 chars, clear curiosity or benefit, fits a playbook formula or the creator's direction; 18-26 = clear but generic, or keyword buried; 0-17 = vague, clickbait mismatch, or keyword missing.
-- discoverability: 22-25 = main keyword in the title AND the first description line, hashtags/tags relevant and within the playbook's count; 14-21 = keywords present but not front-loaded, or tags partly generic; 0-13 = keywords missing or tag stuffing.
-- formatting: 22-25 = native structure (hook line, scannable sections, CTA placement per playbook), nothing from `things_to_avoid`; 14-21 = minor structure issues; 0-13 = wall of text or breaks `things_to_avoid`.
-- factual_accuracy: 20 = every claim traceable to the ContentBrief or creator notes; 15-19 = one vague or slightly overstated phrase; 0-14 = any invented claim, number or promise.
+- hook_and_title (judge the title; on platforms without a title, the caption's opening line): 27-30 = true, specific to THIS video, sounds like something a person would say, and gives a clear reason to click; 18-26 = could sit on any video about the topic, or reads like a template or a report heading ("X: 5 Moves", "The X Economy, Mapped", "Here's What…"); 0-17 = vague, confusing, or promises something the video doesn't have. Never deduct because a title doesn't follow a formula.
+- CONTENT STYLE: for "creative" content the title does not need the search keyword (the description and tags carry it), so never deduct for that in any category. For "practical" content the viewer must be able to tell from the title what the video teaches.
+- discoverability: 23-25 = main keyword within the first ~200 characters of the description or caption (and, for practical content, in the title), hashtags/tags relevant and within the playbook's count; 14-22 = keywords present but only further down, or tags partly generic; 0-13 = keywords missing or tag stuffing.
+- formatting: 23-25 = native structure (hook line, scannable sections, CTA placement per playbook), nothing from `things_to_avoid`; 14-22 = minor structure issues; 0-13 = wall of text or breaks `things_to_avoid`.
+- factual_accuracy: 18-20 = every claim traceable to the ContentBrief, transcript or creator notes; 13-17 = one vague or slightly overstated phrase; 0-12 = any invented claim, number or promise.
 Score each category independently against these anchors; do not round up for overall impression.
+Below the top band you MUST name one specific, fixable problem in that category's note (quote the words and say what to change). If you can't name one, the category belongs in the top band.
+Only real problems count: something that would cost clicks or reach, or mislead a viewer. Paraphrasing that keeps the video's meaning is accurate, and being a few characters over a suggested (not platform) length is not a problem.
 
 Fill `score_breakdown` with the points you gave each category (`hook_and_title` 0-30, `discoverability` 0-25, `formatting` 0-25, `factual_accuracy` 0-20) plus one short, plain-English sentence per category (`*_note`) saying why. `seo_score` MUST equal the sum of the four category points.
 
 GROUND TRUTH: a claim is supported if it appears in the ContentBrief fields OR the transcript / on-screen text. Only penalise claims found in none of them. Use the MEASURED BY CODE numbers for lengths and counts; never estimate them yourself.
+
+LINKS: the writer may only use links from the Creator Instructions. Never deduct points for missing links, related videos, playlists or social handles, even if the playbook recommends them.
 
 JUDGE THE COPY AS PUBLISHED: hashtags in the `hashtags` field are appended to the end of the description/caption automatically when posting (see `description_as_published` / `caption_as_published`). Never deduct points or ask to "add hashtags to the description" for that reason.
 
@@ -352,7 +368,7 @@ Rules:
 - If `deterministic_violations` is non-empty, you MUST set `passed = False` and include clear instructions to fix every violation.
 - If the draft invents unsupported claims not present in `ContentBrief`/`user_instructions` OR violates key Stage 3A playbook rules (such as `things_to_avoid` or hashtag strategy), deduct points and give concrete fix instructions.
 - Penalize robotic metadata leakage (echoing `ContentBrief.target_audience` or `niche_category` verbatim in captions) and mismatched format hashtags (e.g., `#Tutorial` on a quick announcement/hot take).
-- If there are ZERO deterministic violations and the draft scores >= 80 with strong, factually grounded packaging, set `passed = True`.
+- If there are ZERO deterministic violations and every category is in its top band, set `passed = True`.
 - Never give filming or video-editing advice — evaluate copy, metadata, and packaging ONLY.
 """
 
@@ -372,8 +388,12 @@ def strategist_node(state: SEOStrategyState) -> Dict[str, Any]:
     prior_violations = state.get("deterministic_violations") or []
     prior_feedback = state.get("critic_feedback") or []
 
+    rewrite_categories = state.get("rewrite_categories") or []
+    previous_draft = state.get("draft_metadata") or {}
     revision_section = ""
-    if revision_count > 0:
+    if revision_count > 0 and rewrite_categories:
+        revision_section = _targeted_revision_section(state, rewrite_categories, previous_draft)
+    elif revision_count > 0:
         revision_section = (
             f"\n\n--- REVISION #{revision_count} REQUIRED ---\n"
             f"Previous Draft:\n{json.dumps(state.get('draft_metadata') or {}, ensure_ascii=False, indent=2)}\n"
@@ -402,9 +422,16 @@ def strategist_node(state: SEOStrategyState) -> Dict[str, Any]:
         if notes
         else "Creator Instructions: None (use the ContentBrief's main point and the playbook).\n\n"
     )
+    chosen = _choose_title(state, spec)
+    hook_section = ""
+    if chosen:
+        timings["title_ms"] = timings.get("title_ms", 0) + chosen["latency_ms"]
+        what = "TITLE" if spec.max_title_length is not None else "OPENING LINE of the caption"
+        hook_section = f'{what}, already chosen (use it word for word): "{chosen["title"]}"\n\n'
     user_prompt = (
         f"Language: {state.get('language', 'auto')}\n"
         f"{direction_section}"
+        f"{hook_section}"
         f"ContentBrief (ONLY source of subject facts, claims, features, numbers, and stories):\n"
         f"{json.dumps(state.get('content_brief') or {}, ensure_ascii=False, indent=2)}\n\n"
         f"Stage 3A SEO & Packaging Playbook (HOW to package — title formulas, structure, hashtags, hooks, things to avoid):\n"
@@ -420,6 +447,11 @@ def strategist_node(state: SEOStrategyState) -> Dict[str, Any]:
         ],
     )
     draft_dict = draft_obj.model_dump()
+    draft_dict["hashtags"] = _tidy_hashtags(draft_dict.get("hashtags") or [])
+    if revision_count > 0 and rewrite_categories:
+        draft_dict = _keep_good_parts(previous_draft, draft_dict, rewrite_categories)
+    if chosen and spec.max_title_length is not None:
+        draft_dict["title"] = chosen["title"]
     timings["strategist_ms"] = timings.get("strategist_ms", 0) + int(tel.get("latency_ms", 0))
 
     combined_fallback = bool(prev_tel.get("fallback_triggered") or tel.get("fallback_triggered"))
@@ -438,7 +470,41 @@ def strategist_node(state: SEOStrategyState) -> Dict[str, Any]:
         ),
         "llm_telemetry": merged_tel,
         "timings_ms": timings,
+        "content_style": chosen["content_style"] if chosen else state.get("content_style"),
     }
+
+
+def _choose_title(state: SEOStrategyState, spec: PlatformPlacementSpec) -> Optional[Dict[str, Any]]:
+    """A human title (or caption opening line) for the first draft and whenever the last one was the problem."""
+    notes = (state.get("user_instructions") or "").strip()
+    if extract_requested_title(notes):
+        return None
+    problem = ""
+    if int(state.get("revision_count", 0)) > 0:
+        rewrite = state.get("rewrite_categories") or []
+        if "hook_and_title" in rewrite:
+            problem = ((state.get("score_breakdown") or {}).get("hook_and_title") or {}).get("note", "")
+        elif state.get("follows_creator_direction") is False:
+            problem = (state.get("critic_feedback") or [""])[0]
+        else:
+            problem = " ".join(v for v in state.get("deterministic_violations") or [] if "title" in v.lower())
+            if not problem:
+                # The title was fine: a full rewrite keeps it, a targeted one leaves it alone anyway.
+                style = state.get("content_style")  # only set when the title came from the title step
+                title = hook_text(state.get("draft_metadata") or {})
+                return {"title": title, "content_style": style, "latency_ms": 0} if style and title and not rewrite else None
+    previous = state.get("previous_version")
+    return write_title(
+        content_brief=state.get("content_brief") or {},
+        has_title=spec.max_title_length is not None,
+        language=state.get("language", "auto"),
+        notes=notes,
+        recent_titles=state.get("recent_titles") or [],
+        tried=state.get("tried_hooks") or [],
+        problem=problem,
+        previous_title=hook_text(previous) if previous and not problem else "",
+        feedback=state.get("regeneration_feedback") or "",
+    )
 
 
 def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
@@ -466,6 +532,7 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
         f"Placement: {spec.label} ({spec_key})\n"
         f"Language: {state.get('language', 'auto')}\n"
         f"Creator Instructions: {state.get('user_instructions') or 'None'}\n"
+        f"Content style: {state.get('content_style') or 'judge it yourself (creative or practical)'}\n"
         f"Deterministic Hard-Limit Violations ({len(violations)}): {json.dumps(violations, ensure_ascii=False)}\n\n"
         f"{_previous_version_note(state)}"
         f"Draft SEO Package:\n{json.dumps(_as_published(draft_dict), ensure_ascii=False, indent=2)}\n\n"
@@ -493,10 +560,14 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
         )
 
     verdict, seo_score, score_breakdown, tel = _consensus_grade(_grade)
+    score_breakdown = _keep_earned_points(score_breakdown, draft_dict, state.get("best_attempt"))
+    if score_breakdown:
+        seo_score = sum(item["points"] for item in score_breakdown.values())
     timings["critic_ms"] = timings.get("critic_ms", 0) + int(tel.get("latency_ms", 0))
 
-    # The final score decides the pass mark (the AI's own passed flag is often inconsistent with it).
-    passed = seo_score >= PASS_SCORE and len(violations) == 0
+    # The points decide the pass mark (the AI's own passed flag is often inconsistent with them).
+    weak = _weak_categories(score_breakdown, spec, state.get("user_instructions"))
+    passed = not weak if score_breakdown else seo_score >= PASS_SCORE
     if violations:
         passed = False
         seo_score = min(seo_score, 65)
@@ -527,6 +598,8 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
     }
 
     result = {
+        # A broken hard rule or ignored creator direction can be anywhere, so everything is rewritten.
+        "rewrite_categories": [] if violations or follows_direction is False else weak,
         "deterministic_violations": violations,
         "seo_score": seo_score,
         "score_breakdown": score_breakdown,
@@ -547,7 +620,116 @@ def critic_node(state: SEOStrategyState) -> Dict[str, Any]:
     if best is None or _attempt_rank(candidate) >= _attempt_rank(best):  # ties go to the newer draft
         best = candidate
 
-    return {**result, "best_attempt": best, "llm_telemetry": merged_tel, "timings_ms": timings}
+    return {
+        **result,
+        "best_attempt": best,
+        "tried_hooks": [*(state.get("tried_hooks") or []), hook_text(draft_dict)],
+        "llm_telemetry": merged_tel,
+        "timings_ms": timings,
+    }
+
+
+def _weak_categories(
+    breakdown: Optional[Dict[str, Dict[str, Any]]], spec: PlatformPlacementSpec, notes: Optional[str]
+) -> List[str]:
+    """Categories below 90% of their max. A title the creator dictated is theirs, so it can't be 'weak'."""
+    dictated_title = spec.max_title_length is not None and extract_requested_title(notes or "")
+    return [
+        key
+        for key, item in (breakdown or {}).items()
+        if item["points"] < CATEGORY_MIN_POINTS[key] and not (key == "hook_and_title" and dictated_title)
+    ]
+
+
+# Which parts of the draft each category may rewrite. The caption/description ("body") is handled separately.
+_CATEGORY_FIELDS: Dict[str, set] = {
+    "hook_and_title": {"title", "thumbnail_text_ideas", "cover_text_idea", "hook_rationale"},
+    "discoverability": {"body", "hashtags", "tags"},
+    "formatting": {"body", "hashtags", "pinned_comment", "first_comment", "thread_follow_up"},
+    "factual_accuracy": {"title", "body", "pinned_comment", "first_comment", "thread_follow_up", "thumbnail_text_ideas", "cover_text_idea"},
+}
+
+
+def _tidy_hashtags(hashtags: List[str]) -> List[str]:
+    """Fix format slips in code ("Learning", "#a #b" in one entry) instead of spending a rewrite on them."""
+    tags = [part for tag in hashtags for part in str(tag).split("#")]
+    cleaned = ["#" + re.sub(r"[\s,]+", "", tag) for tag in tags if tag.strip(" ,")]
+    return list({tag.lower(): tag for tag in reversed(cleaned)}.values())[::-1]
+
+
+def _keep_earned_points(
+    breakdown: Optional[Dict[str, Dict[str, Any]]], draft: Dict[str, Any], best: Optional[Dict[str, Any]]
+) -> Optional[Dict[str, Dict[str, Any]]]:
+    """A category that passed keeps its points while the text it grades is unchanged: grades of the
+    same text swing by several points, which failed approved titles and caused needless rewrites."""
+    earned = (best or {}).get("score_breakdown")
+    if not breakdown or not earned:
+        return breakdown
+    old = best["draft_metadata"]
+
+    def _text(d: Dict[str, Any], category: str) -> Any:
+        if category == "hook_and_title":
+            return hook_text(d)
+        fields = _CATEGORY_FIELDS[category] | ({"title"} if category == "discoverability" else set())
+        return [d.get(_body_key(d) if f == "body" else f) for f in sorted(fields)]
+
+    return {
+        key: earned[key]
+        if earned[key]["points"] >= CATEGORY_MIN_POINTS[key] and _text(old, key) == _text(draft, key)
+        else item
+        for key, item in breakdown.items()
+    }
+
+
+def _body_key(draft: Dict[str, Any]) -> str:
+    return "description" if "description" in draft else "caption"
+
+
+def hook_text(draft: Dict[str, Any]) -> str:
+    """The title, or the caption's opening line on platforms without titles."""
+    return str(draft.get("title") or str(draft.get(_body_key(draft)) or "").split("\n")[0]).strip()
+
+
+def _keep_good_parts(old: Dict[str, Any], new: Dict[str, Any], categories: List[str]) -> Dict[str, Any]:
+    """Take only the weak categories' fields from the rewrite; everything else stays word for word."""
+    allowed = set().union(*(_CATEGORY_FIELDS[c] for c in categories))
+    body_key = _body_key(old)
+    merged = {
+        key: (new.get(key) or value) if ("body" if key == body_key else key) in allowed else value
+        for key, value in old.items()
+    }
+    if "title" not in old:  # a caption's opening line is its title: judged and rewritten on its own
+        rewrite_hook = {"hook_and_title", "factual_accuracy"} & set(categories)
+        hook = str((new if rewrite_hook else old)[body_key]).split("\n")[0]
+        merged[body_key] = hook + "".join(str(merged[body_key]).partition("\n")[1:])
+    return merged
+
+
+def _targeted_revision_section(state: SEOStrategyState, categories: List[str], draft: Dict[str, Any]) -> str:
+    breakdown = state.get("score_breakdown") or {}
+    problems = "\n".join(
+        f"- {key}: {breakdown[key]['points']}/{SCORE_RUBRIC_MAX[key]} (needs {CATEGORY_MIN_POINTS[key]}). {breakdown[key]['note']}"
+        for key in categories
+    )
+    fields = sorted(set().union(*(_CATEGORY_FIELDS[c] for c in categories)))
+    names = [_body_key(draft) if f == "body" else f for f in fields if f == "body" or f in draft]
+    if "hook_and_title" in categories and "title" not in draft and "body" not in fields:
+        names.append(f"the opening line of {_body_key(draft)}")
+    tried = (
+        "Titles/opening lines already tried and scored too low (write a clearly different one):\n"
+        + "\n".join(f"- {hook}" for hook in state.get("tried_hooks") or [])
+        + "\n"
+        if "hook_and_title" in categories
+        else ""
+    )
+    return (
+        f"\n\n--- REVISION #{state.get('revision_count')}: FIX ONLY THE WEAK PARTS ---\n"
+        f"Previous Draft:\n{json.dumps(draft, ensure_ascii=False, indent=2)}\n"
+        f"{_measured_facts(PLATFORM_SPECS_REGISTRY[state['spec_key']], draft)}"
+        f"Scored too low:\n{problems}\n{tried}"
+        f"Rewrite ONLY: {', '.join(names)}. Everything else is already approved: copy it unchanged. "
+        "Inside those fields, change only what the problems above describe and keep the wording that already works."
+    )
 
 
 def _as_published(draft: Dict[str, Any]) -> Dict[str, Any]:
@@ -576,7 +758,7 @@ def _spoken_ground_truth(brief: Dict[str, Any]) -> str:
     if transcript:
         cut = transcript[:CRITIC_TRANSCRIPT_CHARS]
         more = " […]" if len(transcript) > CRITIC_TRANSCRIPT_CHARS else ""
-        lines.append(f"- transcript (what the video actually says; claims found here are NOT invented): {cut}{more}")
+        lines.append(f"- transcript (what the video actually says; claims found here are NOT invented; names may be misheard, so the brief's spelling is right): {cut}{more}")
     if ocr:
         lines.append(f"- on-screen text: {ocr[:2000]}")
     return ("\n".join(lines) + "\n") if lines else ""
@@ -595,7 +777,7 @@ def _measured_facts(spec: PlatformPlacementSpec, draft: Dict[str, Any]) -> str:
             "- first_description_line_repeats_title: "
             + ("yes" if title and normalize_title(first_line) == normalize_title(title) else "no")
         )
-    facts.append(f"- description_length: {len(body)} characters")
+    facts.append(f"- description_length: {len(body)} characters, {len(body.split())} words")
     facts.append(f"- hashtag_count: {len(draft.get('hashtags') or [])} (platform max {spec.max_hashtags})")
     return "MEASURED BY CODE (exact; use these, never estimate lengths yourself):\n" + "\n".join(facts) + "\n\n"
 
@@ -644,8 +826,8 @@ def _verdict_points(verdict: CriticVerdict) -> Tuple[int, Optional[Dict[str, Dic
 def _consensus_grade(
     grade: Any,
 ) -> Tuple[CriticVerdict, int, Optional[Dict[str, Dict[str, Any]]], Dict[str, Any]]:
-    """Grade twice; if the two disagree by more than CRITIC_DISAGREEMENT_POINTS, grade a third
-    time and keep the middle one. Agreeing grades keep the lower (conservative) one.
+    """Grade twice; if the two disagree by more than CRITIC_DISAGREEMENT_POINTS or on which
+    categories pass, grade a third time. Each category keeps its own middle grade (the lower of two).
 
     The critic model's scores swing ±10 on the same draft, so a single grade decided
     pass/fail and rewrites partly by luck. A grade with categories missing is asked again
@@ -669,7 +851,7 @@ def _consensus_grade(
 
     for _ in range(CRITIC_GRADES):
         grades.append(_one())
-    if max(g[1] for g in grades) - min(g[1] for g in grades) > CRITIC_DISAGREEMENT_POINTS:
+    if abs(grades[0][1] - grades[1][1]) > CRITIC_DISAGREEMENT_POINTS or _failing(grades[0][2]) != _failing(grades[1][2]):
         grades.append(_one())
     latency, fallback, fallback_reason, last_tel = calls["latency"], calls["fallback"], calls["reason"], calls["tel"]
 
@@ -682,7 +864,37 @@ def _consensus_grade(
         "fallback_reason": fallback_reason,
         "critic_grades": [g[1] for g in grades],
     }
-    return chosen[0], chosen[1], chosen[2], merged_tel
+    complete = [g[2] for g in grades if g[2]]
+    if not complete:
+        return chosen[0], chosen[1], None, merged_tel
+    # Middle grade per category (the lower of two), so one unlucky grade can't fail a good category.
+    breakdown = {
+        key: sorted((b[key] for b in complete), key=lambda item: item["points"])[(len(complete) - 1) // 2]
+        for key in SCORE_RUBRIC_MAX
+    }
+    for key, item in breakdown.items():
+        if not item["note"]:  # the writer needs a reason to fix a low score
+            others = sorted((b[key] for b in complete if b[key]["note"]), key=lambda o: abs(o["points"] - item["points"]))
+            breakdown[key] = {**item, "note": others[0]["note"] if others else ""}
+    return chosen[0], sum(item["points"] for item in breakdown.values()), breakdown, merged_tel
+
+
+def _failing(breakdown: Optional[Dict[str, Dict[str, Any]]]) -> List[str]:
+    return [key for key, item in (breakdown or {}).items() if item["points"] < CATEGORY_MIN_POINTS[key]]
+
+
+_ATTEMPT_KEYS = (
+    "draft_metadata",
+    "editor_fields",
+    "seo_score",
+    "score_breakdown",
+    "rewrite_categories",
+    "follows_creator_direction",
+    "passed",
+    "critic_strengths",
+    "critic_feedback",
+    "deterministic_violations",
+)
 
 
 def finalize_best_node(state: SEOStrategyState) -> Dict[str, Any]:
@@ -697,24 +909,8 @@ def finalize_best_node(state: SEOStrategyState) -> Dict[str, Any]:
         best.get("seo_score"),
         state.get("seo_score"),
     )
-    return {
-        # Quick Stats shows which version this is ("First draft" / "Improved over N revisions").
-        "revision_count": int(best.get("attempt") or 0),
-        **{
-            key: best[key]
-            for key in (
-            "draft_metadata",
-            "editor_fields",
-            "seo_score",
-            "score_breakdown",
-            "follows_creator_direction",
-            "passed",
-            "critic_strengths",
-                "critic_feedback",
-                "deterministic_violations",
-            )
-        },
-    }
+    # Quick Stats shows which version this is ("First draft" / "Improved over N revisions").
+    return {"revision_count": int(best.get("attempt") or 0), **{key: best[key] for key in _ATTEMPT_KEYS}}
 
 
 def prepare_revision_node(state: SEOStrategyState) -> Dict[str, Any]:
@@ -726,7 +922,9 @@ def prepare_revision_node(state: SEOStrategyState) -> Dict[str, Any]:
         len(state.get("deterministic_violations") or []),
         next_rev,
     )
-    return {"revision_count": next_rev}
+    # Improve the best version so far, not a rewrite that turned out worse.
+    best = state.get("best_attempt") or {}
+    return {"revision_count": next_rev, **{key: best[key] for key in _ATTEMPT_KEYS if key in best}}
 
 
 def route_after_critic(
@@ -774,6 +972,7 @@ def run_seo_strategy_for_placement(
     language: str = "auto",
     previous_version: Optional[Dict[str, Any]] = None,
     regeneration_feedback: Optional[str] = None,
+    recent_titles: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Run Strategist + Hybrid Critic Loop for a single platform placement.
 
@@ -790,6 +989,7 @@ def run_seo_strategy_for_placement(
         "language": language,
         "previous_version": previous_version or None,
         "regeneration_feedback": (regeneration_feedback or "").strip() or None,
+        "recent_titles": recent_titles or [],
         "revision_count": 0,
         "timings_ms": {},
     }

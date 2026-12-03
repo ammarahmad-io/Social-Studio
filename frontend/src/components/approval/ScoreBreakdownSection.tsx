@@ -1,9 +1,9 @@
 import { ChevronDown, Info } from 'lucide-react';
-import { PASS_SCORE, SCORE_RUBRIC, VIOLATION_SCORE_CAP } from '../../lib/scoreRubric';
+import { CATEGORY_PASS_PERCENT, SCORE_RUBRIC, VIOLATION_SCORE_CAP } from '../../lib/scoreRubric';
 import type { SEOTargetResult } from '../../types/media';
 
 function barColor(ratio: number): string {
-  if (ratio >= 0.8) return 'from-emerald-400 to-teal-400';
+  if (ratio >= CATEGORY_PASS_PERCENT / 100) return 'from-emerald-400 to-teal-400';
   if (ratio >= 0.6) return 'from-indigo-400 to-violet-400';
   return 'from-amber-400 to-orange-400';
 }
@@ -85,9 +85,9 @@ export function ScoreBreakdownSection({ target }: { target: SEOTargetResult }) {
           </p>
           <p>
             Each draft is graded twice (three times if the grades disagree) and the middle grade is used, because AI
-            graders vary. It <b className="text-slate-100">passes</b> at {PASS_SCORE}+ with no broken limits. Otherwise
-            the AI rewrites it (up to 2 times) using the critic's feedback, and you get the{' '}
-            <b className="text-slate-100">best</b> version, not just the last one.
+            graders vary. It <b className="text-slate-100">passes</b> when every category reaches{' '}
+            {CATEGORY_PASS_PERCENT}% with no broken limits. Otherwise the AI rewrites only the weak parts (up to 6 times)
+            before showing you the <b className="text-slate-100">best</b> version.
           </p>
           <p className="text-slate-400">
             The score grades the writing, not future views. It's for the AI's draft and doesn't change as you edit; the

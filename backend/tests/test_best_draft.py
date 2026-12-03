@@ -65,7 +65,7 @@ def test_keeps_the_best_draft_not_the_last_one(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_a_passing_draft_stops_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
-    out = _run(monkeypatch, [88, 86])
+    out = _run(monkeypatch, [95, 93])
 
     assert out["passed"] is True
     assert out["editor_fields"]["title"] == "Draft 1"
@@ -73,19 +73,19 @@ def test_a_passing_draft_stops_the_loop(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_disagreeing_grades_get_a_third_opinion_and_use_the_middle(monkeypatch: pytest.MonkeyPatch) -> None:
-    out = _run(monkeypatch, [70, 94, 84])
+    out = _run(monkeypatch, [70, 97, 94])
 
     assert out["_calls"]["critic"] == 3
-    assert out["seo_score"] == 84
+    assert out["seo_score"] == 94
     assert out["passed"] is True
-    assert sum(v["points"] for v in out["score_breakdown"].values()) == 84
+    assert sum(v["points"] for v in out["score_breakdown"].values()) == 94
 
 
 def test_agreeing_grades_use_the_lower_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    out = _run(monkeypatch, [86, 82])
+    out = _run(monkeypatch, [95, 92])
 
     assert out["_calls"]["critic"] == 2
-    assert out["seo_score"] == 82  # conservative: don't pass on the kinder grade
+    assert out["seo_score"] == 92  # conservative: don't pass on the kinder grade
 
 
 def test_pass_mark_comes_from_the_score_not_the_ai_flag(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -107,18 +107,18 @@ def _incomplete(total_hint: int) -> CriticVerdict:
 
 def test_a_grade_with_missing_categories_is_asked_again_not_counted_as_zero(monkeypatch: pytest.MonkeyPatch) -> None:
     # 1st grade incomplete -> re-asked; then two complete agreeing grades
-    out = _run(monkeypatch, [_incomplete(42), 86, 84])
+    out = _run(monkeypatch, [_incomplete(42), 95, 93])
 
-    assert out["seo_score"] == 84
+    assert out["seo_score"] == 93
     assert out["passed"] is True
     assert all(v["points"] is not None for v in out["score_breakdown"].values())
     assert out["_calls"]["critic"] == 3
 
 
 def test_if_the_ai_never_completes_the_breakdown_its_total_is_used_not_zeros(monkeypatch: pytest.MonkeyPatch) -> None:
-    out = _run(monkeypatch, [_incomplete(88)] * 12)
+    out = _run(monkeypatch, [_incomplete(92)] * 12)
 
-    assert out["seo_score"] == 88  # not 42 from counting missing categories as 0
+    assert out["seo_score"] == 92  # not 42 from counting missing categories as 0
     assert out["score_breakdown"] is None
 
 

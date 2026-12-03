@@ -393,6 +393,7 @@ export interface PipelineStateResponse {
   next_nodes: string[];
   regeneration_count: number;
   user_action_required: string | null;
+  can_continue?: boolean;
   content_brief: ContentBrief | null;
   research_context: ResearchContext | null;
   research_telemetry?: ResearchTelemetry | null;

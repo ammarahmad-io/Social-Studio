@@ -12,7 +12,9 @@ class ChapterBeat(BaseModel):
     summary: str = Field(..., description="1-sentence summary of what happens in this beat")
 
 
-class ContentBrief(AIOutput):
+# What the AI writes about a video. The transcript, duration and aspect ratio are added in code:
+# making the AI copy a long transcript back cut off or broke its answer and stopped the pipeline.
+class VideoBrief(AIOutput):
     core_thesis: str = Field(..., description="2-3 sentences explaining what the video is about")
     niche_category: str = Field(..., description="Primary content niche (e.g. Tech Review, Travel Vlog, SaaS)")
     target_audience: str = Field(..., description="Who this video is aimed at")
@@ -29,11 +31,14 @@ class ContentBrief(AIOutput):
         default_factory=list,
         description="Chronological chapters starting at 00:00 for videos >= 60s (can be empty for short clips)",
     )
-    transcript_text: str = Field(..., description="Cleaned, readable transcript of the video")
     candidate_keywords: List[str] = Field(
         default_factory=list,
         description="5-10 search/topic keywords extracted from the speech or visual content (no # prefixes)",
     )
+
+
+class ContentBrief(VideoBrief):
+    transcript_text: str = Field(..., description="Cleaned, readable transcript of the video")
     duration_sec: Optional[float] = None
     aspect_ratio: Optional[str] = None
     # Workflow 2A (Image & Carousel) optional fields
@@ -57,9 +62,9 @@ class VideoGateOutput(AIOutput):
         description="Quality gate verdict: 'good' if understandable, 'bad_transcript' if garbled, 'no_speech' if silent/music-only",
     )
     reason: str = Field(..., description="Brief explanation of why this verdict was chosen")
-    content_brief: Optional[ContentBrief] = Field(
+    content_brief: Optional[VideoBrief] = Field(
         default=None,
-        description="Populated with the full ContentBrief when verdict == 'good'",
+        description="Populated with the full brief when verdict == 'good'",
     )
 
 

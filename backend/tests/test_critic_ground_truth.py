@@ -52,7 +52,7 @@ def test_critic_gets_exact_measurements_from_code(monkeypatch: pytest.MonkeyPatc
 
 
 def test_long_transcripts_are_trimmed_for_the_critic(monkeypatch: pytest.MonkeyPatch) -> None:
-    long_brief_transcript = "word " * 5000
+    long_brief_transcript = "word " * 40_000  # a three-hour video
     BRIEF_LONG = {**BRIEF, "transcript_text": long_brief_transcript}
     seen: Dict[str, str] = {}
 
@@ -64,7 +64,7 @@ def test_long_transcripts_are_trimmed_for_the_critic(monkeypatch: pytest.MonkeyP
     st.critic_node({"spec_key": "youtube_long", "draft_metadata": {"title": "t", "description": "d"}, "content_brief": BRIEF_LONG,
                     "research_context": {}, "language": "english", "timings_ms": {}, "llm_telemetry": {}})
 
-    assert len(seen["prompt"]) < 20_000
+    assert len(seen["prompt"]) < 75_000
 
 
 def test_writer_is_told_not_to_repeat_the_title_and_to_keep_it_short() -> None:
@@ -73,4 +73,4 @@ def test_writer_is_told_not_to_repeat_the_title_and_to_keep_it_short() -> None:
     prompt = st._build_strategist_system_prompt(PLATFORM_SPECS_REGISTRY["youtube_long"])
 
     assert "Do not start the description by repeating the title" in prompt
-    assert "first 60 characters" in prompt
+    assert "60 characters or fewer" in prompt

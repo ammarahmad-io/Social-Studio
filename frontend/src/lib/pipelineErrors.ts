@@ -12,7 +12,7 @@ export function describePipelineError(raw: string): PipelineErrorInfo {
   if (/\b429\b|rate.?limit|too many requests|quota/i.test(text)) {
     return {
       title: 'The AI provider is busy right now',
-      hint: 'We hit its usage limit for the moment. Wait about a minute, then run the analysis again. Saved research is reused, so it will be quicker.',
+      hint: 'We hit its usage limit for the moment. Wait about a minute, then try again. Finished steps are saved, so it continues where it stopped.',
       details: text,
     };
   }
@@ -30,7 +30,7 @@ export function describePipelineError(raw: string): PipelineErrorInfo {
       details: text,
     };
   }
-  return { title: 'The pipeline stopped', hint: 'Please try again. If it keeps happening, check the details below.', details: text };
+  return { title: 'The pipeline stopped', hint: 'Finished steps are saved, so you can continue where it stopped. If it keeps happening, check the details below.', details: text };
 }
 
 /** Steps still "running" when the stream fails must not keep spinning. */

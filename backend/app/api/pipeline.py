@@ -21,7 +21,7 @@ from app.graphs.checkpointer import checkpointer_manager
 from app.graphs.state import MasterPipelineState
 from app.services.preflight import split_placements_by_media_fit
 from app.services.storage import delete_stored_object, get_active_storage_config
-from app.specs.outputs import normalize_to_editor_fields
+from app.specs.outputs import CATEGORY_PASS_PERCENT, normalize_to_editor_fields
 from app.specs.registry import PLATFORM_SPECS_REGISTRY
 
 logger = logging.getLogger(__name__)
@@ -31,6 +31,7 @@ router = APIRouter(prefix="/api/pipeline", tags=["Pipeline"])
 # Short-lived launch cache for POST /start -> GET /stream handoff.
 # Even if FastAPI restarts between /start and /stream, state is reconstructed from Neon.
 _PENDING_RUNS: Dict[str, MasterPipelineState] = {}
+_RUNNING: set[str] = set()  # posts whose pipeline is running in this server right now
 
 
 class PipelineStartRequest(BaseModel):
@@ -116,7 +117,7 @@ def _serialize_targets_for_post(
             "seo_score": int(row.seo_score) if row.seo_score is not None else int(snap_item.get("seo_score", 0)),
             "score_breakdown": snap_item.get("score_breakdown"),
             "follows_creator_direction": snap_item.get("follows_creator_direction"),
-            "passed": bool(snap_item.get("passed", (row.seo_score or 0) >= 80)),
+            "passed": bool(snap_item.get("passed", (row.seo_score or 0) >= CATEGORY_PASS_PERCENT)),
             "revision_count": int(snap_item.get("revision_count", 0)),
             "publish_status": row.publish_status,
             "external_post_id": row.external_post_id,
@@ -357,8 +358,11 @@ async def stream_pipeline(
     post_id_str = str(post.id)
     thread_id = post.thread_id
 
+    config = {"configurable": {"thread_id": thread_id}}
     initial_state = _PENDING_RUNS.pop(post_id_str, None)
-    if initial_state is None:
+    # A step failed (or the server restarted mid-run): finished steps are saved, so continue from there.
+    continuing = initial_state is None and bool(parent_graph.get_state(config).next)
+    if initial_state is None and not continuing:
         # Reconstruct cleanly from Neon if the server restarted between /start and /stream
         initial_state = {
             "post_id": post_id_str,
@@ -378,9 +382,12 @@ async def stream_pipeline(
             "final_status": "queued",
         }
 
-    config = {"configurable": {"thread_id": thread_id}}
-
     async def event_generator() -> AsyncGenerator[str, None]:
+        if post_id_str in _RUNNING:
+            message = "This job is still running. Open it from Recent Jobs in a minute."
+            yield _sse_frame("error", {"post_id": post_id_str, "thread_id": thread_id, "message": message})
+            return
+        _RUNNING.add(post_id_str)
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
 
@@ -391,7 +398,7 @@ async def stream_pipeline(
             sent_interrupt = False
             try:
                 for mode, chunk in parent_graph.stream(
-                    initial_state,
+                    initial_state,  # None = continue from the last saved step
                     config=config,
                     stream_mode=["custom", "updates"],
                 ):
@@ -487,6 +494,7 @@ async def stream_pipeline(
                     )
                 )
             finally:
+                _RUNNING.discard(post_id_str)
                 _push(None)
 
         thread = threading.Thread(target=_worker, daemon=True)
@@ -588,6 +596,7 @@ def get_pipeline_state(
         "next_nodes": next_nodes,
         "regeneration_count": regeneration_count,
         "user_action_required": user_action_required,
+        "can_continue": bool(next_nodes) and not is_interrupted and str(post.id) not in _RUNNING,
         "content_brief": post.content_brief,
         "research_context": post.research_context,
         "research_telemetry": research_telemetry,
@@ -619,7 +628,9 @@ async def resume_pipeline(
     config = {"configurable": {"thread_id": post.thread_id}}
     before_snapshot = parent_graph.get_state(config)
     currently_paused, _ = _extract_interrupt_info(before_snapshot)
-    if not currently_paused:
+    # A failed Regenerate leaves the job stuck at the writing step: go back to the approval pause.
+    regenerate_failed = "strategy_node" in before_snapshot.next and bool(before_snapshot.values.get("generated_targets"))
+    if not currently_paused and not regenerate_failed:
         raise HTTPException(
             status_code=409,
             detail=f"Post '{post.id}' is not currently paused at human_approval (status='{post.status}').",
@@ -633,6 +644,9 @@ async def resume_pipeline(
     }
 
     try:
+        if regenerate_failed:
+            parent_graph.update_state(config, {"regeneration_feedback": None}, as_node="strategy_node")
+            await run_in_threadpool(parent_graph.invoke, None, config)
         await run_in_threadpool(
             parent_graph.invoke,
             Command(resume=resume_payload),

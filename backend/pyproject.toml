@@ -36,4 +36,5 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+markers = ["title_step: run the separate title step (with a faked AI)"]
 

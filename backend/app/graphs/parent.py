@@ -23,6 +23,7 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from sqlalchemy import select
+from sqlalchemy.orm import load_only, selectinload
 
 from app.config import settings
 from app.db.models import MediaAsset, Post, PostTarget
@@ -31,7 +32,7 @@ from app.graphs.ingestion.image_carousel import run_image_ingestion
 from app.graphs.ingestion.video import run_video_ingestion
 from app.graphs.research.web_research import run_web_research
 from app.graphs.state import MasterPipelineState
-from app.graphs.strategy import run_seo_strategy_for_placement
+from app.graphs.strategy import hook_text, run_seo_strategy_for_placement
 from app.services.playbook_cache import (
     build_playbook_cache_key,
     get_cached_playbook,
@@ -515,6 +516,21 @@ def research_node(state: MasterPipelineState) -> Dict[str, Any]:
 # --------------------------------------------------------------------------- #
 # Node 3: Stage 3B Spec-Driven SEO Strategist + Hybrid Critic Loop
 # --------------------------------------------------------------------------- #
+def _recent_titles(post_uuid: uuid.UUID, limit: int = 12) -> List[str]:
+    """Titles (or caption opening lines) of the creator's other recent posts, so the next one isn't built the same way."""
+    db = SessionLocal()
+    try:
+        query = select(Post).options(load_only(Post.id), selectinload(Post.targets)).order_by(Post.created_at.desc())
+        posts = db.execute(query.limit(limit + 1)).scalars().all()
+        titles = [hook_text(t.generated_metadata or {}) for p in posts if p.id != post_uuid for t in p.targets]
+        return list(dict.fromkeys(t for t in titles if t))[:limit]
+    except Exception as exc:  # noqa: BLE001 - only a writing aid; never worth failing the run
+        logger.warning("Couldn't load recent titles: %s", exc)
+        return []
+    finally:
+        db.close()
+
+
 def strategy_node(state: MasterPipelineState) -> Dict[str, Any]:
     t0 = time.perf_counter()
     post_uuid = uuid.UUID(state["post_id"])
@@ -545,6 +561,7 @@ def strategy_node(state: MasterPipelineState) -> Dict[str, Any]:
 
     generated_targets: Dict[str, Dict[str, Any]] = {}
     total = len(target_placements)
+    recent_titles = _recent_titles(post_uuid)
 
     for idx, spec_key in enumerate(target_placements, start=1):
         spec = PLATFORM_SPECS_REGISTRY.get(spec_key)
@@ -570,6 +587,7 @@ def strategy_node(state: MasterPipelineState) -> Dict[str, Any]:
                 else None
             ),
             regeneration_feedback=regen_feedback or None,
+            recent_titles=recent_titles,
         )
         draft_metadata = dict(res.get("draft_metadata") or {})
         editor_fields = dict(

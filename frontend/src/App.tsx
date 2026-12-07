@@ -88,6 +88,7 @@ export function App() {
     fetchSpecs,
     fetchStorageSettings,
     fetchSearchSettings,
+    fetchSearchStatus,
     fetchRecentPosts,
     fetchConnectedAccounts,
     setStorageNotice,
@@ -106,10 +107,11 @@ export function App() {
     void fetchSpecs();
     void fetchStorageSettings();
     void fetchSearchSettings();
+    void fetchSearchStatus();
     void fetchRecentPosts();
     void fetchConnectedAccounts();
     void fetchCompetitors();
-  }, [fetchSpecs, fetchStorageSettings, fetchSearchSettings, fetchRecentPosts, fetchConnectedAccounts, fetchCompetitors]);
+  }, [fetchSpecs, fetchStorageSettings, fetchSearchSettings, fetchSearchStatus, fetchRecentPosts, fetchConnectedAccounts, fetchCompetitors]);
 
   useEffect(() => {
     loadEverything();

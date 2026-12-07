@@ -14,7 +14,10 @@ from tests.test_master_pipeline import _FakeSession, _InMemoryStore
 
 pytestmark = pytest.mark.title_step
 _TEL: Dict[str, Any] = {"llm_provider": "agnes", "llm_model": "t", "fallback_triggered": False, "fallback_reason": None, "latency_ms": 1}
-BRIEF = {"core_thesis": "AI channels copy real creators", "transcript_text": "They charge $1,499 for the course."}
+BRIEF = {
+    "core_thesis": "AI channels copy real creators",
+    "transcript_text": "They charge $1,499 for the course. I paid $75. We found 7 ways to spot it. Three animals run it.",
+}
 
 
 def _fake_ai(monkeypatch: pytest.MonkeyPatch, titles: List[str], best: int = 1, untrue: Optional[List[int]] = None, style: str = "creative", **ideas: Any) -> List[str]:
@@ -303,3 +306,57 @@ def test_the_writer_gets_the_creators_titles_from_other_posts(monkeypatch: pytes
     monkeypatch.setattr(parent_mod, "SessionLocal", lambda: _FakeSession(store))
 
     assert parent_mod._recent_titles(current.id) == ["Older post", "First line"]
+
+
+# --- titles that slipped through on real jobs -----------------------------------------------------
+
+TALK = {"core_thesis": "Live shopping is the new QVC", "transcript_text": "Post multiple times a day. Ten years in China. A guy making $10,000 a month. In three years nobody will know."}
+
+
+@pytest.mark.parametrize(
+    ("title", "kept"),
+    [
+        ("Post 5x a day on Facebook. Seriously.", False),  # the video never says 5
+        ("How to grow on Facebook in 2025", False),  # a year the video never says
+        ("Make $10k a month with an AI character", True),  # $10,000 is said
+        ("In 3 years nobody will know it's AI", True),  # "three years" is said
+        ("China has done live shopping for 10 years", True),
+        ("Live shopping is the new QVC", True),  # no numbers at all
+    ],
+)
+def test_every_number_in_a_title_must_come_from_the_video(monkeypatch: pytest.MonkeyPatch, title: str, kept: bool) -> None:
+    _fake_ai(monkeypatch, [title, "Live shopping is coming to the West"])
+
+    assert (_write(content_brief=TALK)["title"] == title) is kept
+
+
+def test_awkward_titles_are_never_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    prompts: List[str] = []
+
+    def _call(schema: Any, messages: List[Any], **_kw: Any) -> Any:
+        prompts.append(messages[0].content + messages[1].content)
+        if schema is tw.TitleIdeas:
+            return tw.TitleIdeas(content_style="creative", titles=["Stop following. Start niche down.", "Followers don't matter anymore"]), _TEL
+        return tw.TitlePick(untrue=[], awkward=[1], reaction="r", best=1), _TEL
+
+    monkeypatch.setattr(tw, "invoke_structured_with_telemetry", _call)
+
+    assert _write(content_brief=TALK)["title"] == "Followers don't matter anymore"
+    assert "awkward" in tw.TitlePick.model_json_schema()["required"]
+
+
+def test_the_title_step_knows_todays_date(monkeypatch: pytest.MonkeyPatch) -> None:
+    prompts = _fake_ai(monkeypatch, ["A wolf runs this course"])
+    _write()
+
+    assert tw._today()[:4] in prompts[0]
+
+
+def test_talks_and_podcasts_count_as_creative() -> None:
+    prompt = tw._ideas_prompt("title", 60)
+
+    assert "podcast" in prompt.split('"practical"')[0]
+
+
+def test_the_critic_marks_down_awkward_titles(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert "awkward" in st._build_critic_system_prompt(st.PLATFORM_SPECS_REGISTRY["youtube_long"]).split("hook_and_title (")[1][:900]

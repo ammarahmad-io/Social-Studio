@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.db.models import SearchSetting
 from app.db.session import get_db
 from app.services.search_provider import (
+    active_search_status,
     get_active_search_config,
     has_tavily_key,
     mask_api_key,
@@ -50,6 +51,12 @@ class TestSearchResponse(BaseModel):
     message: str
 
 
+class SearchStatusOut(BaseModel):
+    active: Literal["wigolo", "tavily", "off", "none"]  # "none": nothing can run (e.g. Wigolo down, no Tavily key)
+    preferred_provider: Literal["wigolo", "tavily", "off"]
+    wigolo_online: bool
+
+
 def _serialize(cfg: SearchSetting) -> SearchSettingsOut:
     hint = cfg.tavily_key_hint
     if not hint and has_tavily_key(cfg):
@@ -69,6 +76,12 @@ def _serialize(cfg: SearchSetting) -> SearchSettingsOut:
 def read_search_settings(db: Session = Depends(get_db)) -> SearchSettingsOut:
     """GET /api/search/settings — never returns raw or decrypted Tavily API keys."""
     return _serialize(get_active_search_config(db))
+
+
+@router.get("/status", response_model=SearchStatusOut)
+def read_search_status(db: Session = Depends(get_db)) -> SearchStatusOut:
+    """GET /api/search/status — the search the next run will really use (Wigolo, or Tavily if it took over)."""
+    return SearchStatusOut(**active_search_status(get_active_search_config(db)))
 
 
 @router.put("/settings", response_model=SearchSettingsOut)

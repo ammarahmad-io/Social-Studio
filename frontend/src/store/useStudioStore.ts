@@ -20,6 +20,7 @@ import type {
   ResearchContext,
   ResearchTelemetry,
   SearchSettings,
+  SearchStatus,
   SearchSettingsUpdate,
   SEOTargetResult,
   SkippedPlacement,
@@ -193,6 +194,8 @@ interface StudioState {
   searchLoading: boolean;
   searchError: string | null;
   fetchSearchSettings: () => Promise<void>;
+  searchStatus: SearchStatus | null;
+  fetchSearchStatus: () => Promise<void>;
   saveSearchSettings: (update: SearchSettingsUpdate) => Promise<boolean>;
   testSearchConnection: (payload: TestSearchPayload) => Promise<TestSearchResult>;
 
@@ -426,6 +429,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
   },
 
+  searchStatus: null,
+
+  fetchSearchStatus: async () => {
+    try {
+      set({ searchStatus: await apiFetch<SearchStatus>('/api/search/status') });
+    } catch {
+      // Keep the last known status; the panel falls back to the saved setting.
+    }
+  },
+
   saveSearchSettings: async (update) => {
     set({ searchLoading: true, searchError: null });
     try {
@@ -434,6 +447,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         body: JSON.stringify(update),
       });
       set({ searchSettings: data, searchLoading: false });
+      void get().fetchSearchStatus();
       return true;
     } catch (err) {
       set({ searchError: errorMessage(err, 'Failed to save search settings'), searchLoading: false });

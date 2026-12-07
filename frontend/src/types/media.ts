@@ -160,6 +160,13 @@ export interface SearchSettings {
   tavily_key_hint: string | null;
 }
 
+/** GET /api/search/status: the search the next run will really use. */
+export interface SearchStatus {
+  active: SearchProvider | 'none';
+  preferred_provider: SearchProvider;
+  wigolo_online: boolean;
+}
+
 export interface SearchSettingsUpdate {
   preferred_provider: SearchProvider;
   auto_fallback: boolean;

@@ -133,3 +133,30 @@ describe('ApprovalStudio', () => {
     await vi.waitFor(() => expect(onNotify).toHaveBeenCalled());
   });
 });
+
+describe('Workspace status: web search', () => {
+  const settings = {
+    preferred_provider: 'wigolo' as const, auto_fallback: true, wigolo_base_url: 'http://127.0.0.1:3333',
+    has_tavily_key: true, tavily_key_hint: null,
+  };
+
+  it('shows Wigolo while Wigolo is running', () => {
+    resetStore({ searchSettings: settings, searchStatus: { active: 'wigolo', preferred_provider: 'wigolo', wigolo_online: true } });
+    render(<Sidebar mobileOpen={false} onCloseMobile={vi.fn()} />);
+    expect(screen.getByText('Wigolo')).toBeTruthy();
+  });
+
+  it('shows Tavily when Wigolo is down and Tavily takes over', () => {
+    resetStore({ searchSettings: settings, searchStatus: { active: 'tavily', preferred_provider: 'wigolo', wigolo_online: false } });
+    render(<Sidebar mobileOpen={false} onCloseMobile={vi.fn()} />);
+    expect(screen.getByText('Tavily')).toBeTruthy();
+    expect(screen.queryByText('Wigolo')).toBeNull();
+    expect(screen.getByTitle(/wigolo isn.t running/i)).toBeTruthy();
+  });
+
+  it('says when no search can run', () => {
+    resetStore({ searchSettings: settings, searchStatus: { active: 'none', preferred_provider: 'wigolo', wigolo_online: false } });
+    render(<Sidebar mobileOpen={false} onCloseMobile={vi.fn()} />);
+    expect(screen.getByText('Unavailable')).toBeTruthy();
+  });
+});

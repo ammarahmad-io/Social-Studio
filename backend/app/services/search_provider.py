@@ -340,6 +340,26 @@ def _dedupe_hits(hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return deduped
 
 
+def active_search_status(search_cfg: SearchSetting) -> Dict[str, Any]:
+    """Which search the next research run will really use (same fallback order as execute_research_calls).
+
+    Only Wigolo is checked live (a quick local health call); Tavily is assumed usable when a key is
+    saved, so the status panel never spends Tavily credits.
+    """
+    preferred = search_cfg.preferred_provider
+    wigolo_online, _ = test_wigolo_connection(search_cfg.wigolo_base_url or settings.WIGOLO_BASE_URL)
+    tavily_ready = has_tavily_key(search_cfg)
+    if preferred == "off":
+        active = "off"
+    elif preferred == "wigolo":
+        active = "wigolo" if wigolo_online else "tavily" if search_cfg.auto_fallback and tavily_ready else "none"
+    elif preferred == "tavily":
+        active = "tavily" if tavily_ready else "wigolo" if search_cfg.auto_fallback and wigolo_online else "none"
+    else:
+        active = "none"
+    return {"active": active, "preferred_provider": preferred, "wigolo_online": wigolo_online}
+
+
 def execute_research_calls(
     search_cfg: SearchSetting,
     queries: List[str],

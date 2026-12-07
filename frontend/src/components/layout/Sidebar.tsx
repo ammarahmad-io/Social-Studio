@@ -65,9 +65,9 @@ function NavButton({
   );
 }
 
-function StatusRow({ label, value, ok }: { label: string; value: string; ok: boolean | null }) {
+function StatusRow({ label, value, ok, note }: { label: string; value: string; ok: boolean | null; note?: string }) {
   return (
-    <div className="flex items-center justify-between gap-2 text-[11px]">
+    <div className="flex items-center justify-between gap-2 text-[11px]" title={note}>
       <span className="text-slate-400">{label}</span>
       <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
         <span
@@ -90,6 +90,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
     connectedAccounts,
     storageSettings,
     searchSettings,
+    searchStatus,
     error,
     loadingSpecs,
   } = useStudioStore();
@@ -103,13 +104,17 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
 
   const awaitingCount = recentPosts.filter((p) => p.status === 'awaiting_approval').length;
   const hasYouTube = connectedAccounts.some((a) => a.platform === 'youtube' && a.is_active);
-  const searchLabel = searchSettings
-    ? searchSettings.preferred_provider === 'tavily'
-      ? 'Tavily'
-      : searchSettings.preferred_provider === 'off'
-        ? 'Off'
-        : 'Wigolo'
+  // The search that will really run: Wigolo while it's up, Tavily when it takes over.
+  const searchProvider = searchStatus?.active ?? searchSettings?.preferred_provider;
+  const searchLabel = searchProvider
+    ? { wigolo: 'Wigolo', tavily: 'Tavily', off: 'Off', none: 'Unavailable' }[searchProvider]
     : '…';
+  const searchNote =
+    searchStatus && searchStatus.preferred_provider === 'wigolo' && !searchStatus.wigolo_online
+      ? searchStatus.active === 'tavily'
+        ? "Wigolo isn't running, so Tavily is used instead"
+        : "Wigolo isn't running and there's no Tavily key to use instead"
+      : undefined;
 
   return (
     <>
@@ -215,7 +220,8 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
             <StatusRow
               label="Web search"
               value={searchLabel}
-              ok={searchSettings ? searchSettings.preferred_provider !== 'off' : null}
+              note={searchNote}
+              ok={searchProvider ? searchProvider !== 'off' && searchProvider !== 'none' : null}
             />
             <StatusRow label="YouTube" value={hasYouTube ? 'Connected' : 'Not linked'} ok={hasYouTube} />
           </div>

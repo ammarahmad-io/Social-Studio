@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "Social Studio API"
     APP_ENV: str = "development"
     DEBUG: bool = False
+    APP_PASSWORD: str | None = None
     CORS_ORIGINS: List[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
     # Neon PostgreSQL (postgresql+psycopg://...?sslmode=require)
@@ -118,6 +119,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "ENCRYPTION_KEY",
+        "APP_PASSWORD",
         "R2_ACCOUNT_ID",
         "R2_ACCESS_KEY_ID",
         "R2_SECRET_ACCESS_KEY",

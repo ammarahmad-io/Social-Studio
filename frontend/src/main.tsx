@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App';
+import { AuthGate } from './components/AuthGate';
 import { pathToView } from './lib/routes';
 import { useStudioStore } from './store/useStudioStore';
 
@@ -10,6 +11,8 @@ useStudioStore.setState({ workspaceView: pathToView(window.location.pathname) })
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <AuthGate>
+      <App />
+    </AuthGate>
   </StrictMode>
 );

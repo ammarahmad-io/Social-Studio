@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { apiFetch } from '../lib/api';
+import { apiFetch, withAuthQuery } from '../lib/api';
 import { MAX_COMPETITOR_REFS } from '../lib/competitorRefs';
 import type { PlatformSpecsMap, PostType } from '../types/specs';
 import type {
@@ -820,7 +820,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
               duration_sec: a.duration_sec,
               sort_order: a.sort_order,
               storage_provider: a.storage_provider,
-              preview_url: `/api/uploads/media/${a.asset_id}`,
+              preview_url: withAuthQuery(`/api/uploads/media/${a.asset_id}`),
             }))
         : restoredMediaAssets;
     set({

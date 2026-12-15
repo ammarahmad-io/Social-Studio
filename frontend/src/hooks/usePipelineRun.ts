@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { API_BASE, apiFetch } from '../lib/api';
+import { API_BASE, apiFetch, withAuthQuery } from '../lib/api';
 import { failRunningSteps } from '../lib/pipelineErrors';
 import { getCompatiblePlacements } from '../lib/pipelineReadiness';
 import { runCompetitorIds, useCompetitorsStore } from '../store/useCompetitorsStore';
@@ -45,7 +45,7 @@ export function usePipelineRun() {
   }, []);
 
   const listen = useCallback((postId: string, threadId: string | null) => {
-    const es = new EventSource(`${API_BASE}/api/pipeline/${postId}/stream`);
+    const es = new EventSource(withAuthQuery(`${API_BASE}/api/pipeline/${postId}/stream`));
     eventSourceRef.current = es;
     const closeStream = () => {
       es.close();
@@ -295,7 +295,7 @@ export function usePipelineRun() {
           duration_sec: a.duration_sec,
           sort_order: idx,
           storage_provider: a.storage_provider,
-          preview_url: `/api/uploads/media/${a.asset_id}`,
+          preview_url: withAuthQuery(`/api/uploads/media/${a.asset_id}`),
         })),
       );
 

@@ -1,4 +1,4 @@
-import { apiFetch } from './api';
+import { API_BASE, apiFetch, getAppPassword } from './api';
 import { useStudioStore } from '../store/useStudioStore';
 import type { MediaAssetItem, PreflightReport, StorageProvider } from '../types/media';
 
@@ -42,6 +42,10 @@ function putFile(url: string, file: File, contentType: string, onProgress: (pct:
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', url);
     xhr.setRequestHeader('Content-Type', contentType);
+    const password = getAppPassword();
+    if (password && url.startsWith(API_BASE)) {
+      xhr.setRequestHeader('X-App-Password', password);
+    }
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100));
     };

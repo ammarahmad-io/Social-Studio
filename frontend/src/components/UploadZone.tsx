@@ -9,7 +9,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { useRef, useState, type DragEvent } from 'react';
-import { API_BASE } from '../lib/api';
+import { API_BASE, withAuthQuery } from '../lib/api';
 import { uploadFileWithFallback } from '../lib/upload';
 import { useStudioStore } from '../store/useStudioStore';
 import type { MediaAssetItem } from '../types/media';
@@ -25,7 +25,7 @@ function formatDuration(sec: number): string {
 
 function AssetThumb({ asset }: { asset: MediaAssetItem }) {
   const [failed, setFailed] = useState(false);
-  const src = `${API_BASE}/api/uploads/media/${asset.asset_id}`;
+  const src = withAuthQuery(`${API_BASE}/api/uploads/media/${asset.asset_id}`);
   const isVideo = asset.mime_type.startsWith('video/');
   const isImage = asset.mime_type.startsWith('image/');
 

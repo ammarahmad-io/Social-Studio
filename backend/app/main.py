@@ -1,9 +1,11 @@
+import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api import (
     competitors,
@@ -67,6 +69,32 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Public /api paths that external services (like Google OAuth redirect) hit directly.
+_PUBLIC_API_PATHS = {"/api/oauth/youtube/callback"}
+
+
+@app.middleware("http")
+async def app_password_middleware(request: Request, call_next):
+    """Optional single-user password lock. Inactive when APP_PASSWORD is unset."""
+    expected = settings.APP_PASSWORD
+    path = request.url.path
+    if (
+        expected
+        and request.method != "OPTIONS"
+        and path.startswith("/api/")
+        and path not in _PUBLIC_API_PATHS
+    ):
+        provided = request.headers.get("X-App-Password") or request.query_params.get("token") or ""
+        if not hmac.compare_digest(provided, expected):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Invalid or missing app password."},
+            )
+    return await call_next(request)
+
+
+# Added AFTER app_password_middleware so CORSMiddleware runs outermost
+# (ensuring 401 responses still carry Access-Control-Allow-Origin headers).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
@@ -88,6 +116,12 @@ app.include_router(publish.router)
 app.include_router(competitors.router)
 
 
+@app.post("/api/auth/verify", tags=["Health"])
+def verify_auth():
+    """Protected by app_password_middleware; returns ok if password is valid (or disabled)."""
+    return {"ok": True}
+
+
 @app.get("/health", tags=["Health"])
 def health_check():
     return {
@@ -95,4 +129,5 @@ def health_check():
         "app": settings.APP_NAME,
         "env": settings.APP_ENV,
         "checkpointer": checkpointer_manager.backend,
+        "auth_required": bool(settings.APP_PASSWORD),
     }
